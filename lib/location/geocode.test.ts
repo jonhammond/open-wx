@@ -1,0 +1,490 @@
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import { delay, http, HttpResponse } from "msw";
+import { setupServer } from "msw/node";
+import {
+  createNominatimGeocoder,
+  GeocodeError,
+  getGeocoder,
+  withGeocodeCache,
+} from "./geocode";
+
+const SEARCH_URL = "https://nominatim.openstreetmap.org/search";
+const USER_AGENT = "(example.test, contact@example.test)";
+
+const buffalo = {
+  lat: "42.8867166",
+  lon: "-78.8783922",
+  display_name: "Buffalo, Erie County, New York, United States",
+  address: { city: "Buffalo", country_code: "us" },
+};
+
+const hit = (name: string, countryCode?: string) => ({
+  lat: "10.5",
+  lon: "20.5",
+  display_name: name,
+  ...(countryCode ? { address: { country_code: countryCode } } : {}),
+});
+
+type Responder = () => Response | Promise<Response>;
+
+const json =
+  (body: unknown, status = 200): Responder =>
+  () =>
+    HttpResponse.json(body as never, { status });
+
+const server = setupServer();
+
+/** Serves the responders in order (the last one repeats) and records each request. */
+function nominatim(...responders: Responder[]) {
+  const requests: Request[] = [];
+  server.use(
+    http.get(SEARCH_URL, ({ request }) => {
+      requests.push(request);
+      return responders[Math.min(requests.length, responders.length) - 1]();
+    }),
+  );
+  return requests;
+}
+
+const params = (request: Request) => new URL(request.url).searchParams;
+
+const geocoder = createNominatimGeocoder({
+  userAgent: USER_AGENT,
+  timeoutMs: 50,
+  retryDelayMs: 0,
+});
+
+const text = (value: string) => ({ kind: "text", value }) as const;
+const zip = (value: string) => ({ kind: "zip", value }) as const;
+
+beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
+afterEach(() => server.resetHandlers());
+afterAll(() => server.close());
+
+describe("Nominatim geocoder", () => {
+  describe("request", () => {
+    it("sends free text as one unrestricted search", async () => {
+      const requests = nominatim(json([buffalo]));
+      await geocoder.geocode(text("buffalo, ny"));
+
+      expect(requests).toHaveLength(1);
+      expect(Object.fromEntries(params(requests[0]))).toEqual({
+        q: "buffalo, ny",
+        format: "jsonv2",
+        addressdetails: "1",
+        limit: "5",
+        "accept-language": "en",
+      });
+    });
+
+    it("sends a ZIP as a structured query restricted to US and territory codes", async () => {
+      const requests = nominatim(json([buffalo]));
+      await geocoder.geocode(zip("14201"));
+
+      expect(Object.fromEntries(params(requests[0]))).toEqual({
+        postalcode: "14201",
+        countrycodes: "us,pr,gu,vi,as,mp",
+        format: "jsonv2",
+        addressdetails: "1",
+        limit: "5",
+        "accept-language": "en",
+      });
+    });
+
+    it("identifies the app with the configured User-Agent", async () => {
+      const requests = nominatim(json([buffalo]));
+      await geocoder.geocode(text("buffalo"));
+
+      expect(requests[0].headers.get("user-agent")).toBe(USER_AGENT);
+    });
+
+    it("never sends the NWS API-Key header", async () => {
+      const requests = nominatim(json([buffalo]));
+      await geocoder.geocode(text("buffalo"));
+
+      expect(requests[0].headers.has("api-key")).toBe(false);
+    });
+  });
+
+  describe("result", () => {
+    it("returns the top hit with coordinates rounded to 4 decimals", async () => {
+      nominatim(json([buffalo]));
+
+      expect(await geocoder.geocode(text("buffalo"))).toEqual({
+        status: "ok",
+        place: {
+          lat: 42.8867,
+          lon: -78.8784,
+          name: "Buffalo, Erie County, New York, United States",
+        },
+        alternatives: [],
+      });
+    });
+
+    it("returns the remaining hits as alternatives, in order", async () => {
+      nominatim(json([hit("A", "us"), hit("B", "us"), hit("C", "us")]));
+
+      const result = await geocoder.geocode(text("springfield"));
+
+      expect(result).toMatchObject({
+        status: "ok",
+        place: { name: "A" },
+        alternatives: [{ name: "B" }, { name: "C" }],
+      });
+    });
+
+    it("sorts US and territory hits first and keeps upstream order within each group", async () => {
+      nominatim(
+        json([
+          hit("Paris, France", "fr"),
+          hit("Paris, Texas", "us"),
+          hit("Paris, Ontario", "ca"),
+          hit("San Juan, Puerto Rico", "pr"),
+          hit("Hagåtña, Guam", "gu"),
+        ]),
+      );
+
+      const result = await geocoder.geocode(text("paris"));
+
+      expect(result).toMatchObject({
+        place: { name: "Paris, Texas" },
+        alternatives: [
+          { name: "San Juan, Puerto Rico" },
+          { name: "Hagåtña, Guam" },
+          { name: "Paris, France" },
+          { name: "Paris, Ontario" },
+        ],
+      });
+    });
+
+    it.each(["us", "pr", "gu", "vi", "as", "mp"])(
+      "ranks country code %s ahead of a foreign hit",
+      async (code) => {
+        nominatim(json([hit("Foreign", "fr"), hit("Covered", code)]));
+
+        const result = await geocoder.geocode(text("somewhere"));
+
+        expect(result).toMatchObject({ place: { name: "Covered" } });
+      },
+    );
+
+    it("ranks a hit with no address after US hits", async () => {
+      nominatim(json([hit("Unknown"), hit("Known", "us")]));
+
+      const result = await geocoder.geocode(text("somewhere"));
+
+      expect(result).toMatchObject({
+        place: { name: "Known" },
+        alternatives: [{ name: "Unknown" }],
+      });
+    });
+
+    it("returns a foreign top hit when nothing is in the US, leaving coverage to /points", async () => {
+      nominatim(json([hit("Toronto, Ontario, Canada", "ca")]));
+
+      const result = await geocoder.geocode(text("toronto"));
+
+      expect(result).toMatchObject({
+        status: "ok",
+        place: { name: "Toronto, Ontario, Canada" },
+      });
+    });
+
+    it("drops hits that repeat an earlier display name", async () => {
+      // Live Nominatim returns the same place as a node, a way, and a relation.
+      nominatim(
+        json([
+          hit("Paris, France", "fr"),
+          hit("Paris, France", "fr"),
+          hit("Paris, Texas", "us"),
+          hit("Paris, France", "fr"),
+        ]),
+      );
+
+      const result = await geocoder.geocode(text("paris"));
+
+      expect(result).toMatchObject({
+        place: { name: "Paris, Texas" },
+        alternatives: [{ name: "Paris, France" }],
+      });
+      expect(result).toHaveProperty("alternatives.length", 1);
+    });
+
+    it("returns no-match for an empty result", async () => {
+      nominatim(json([]));
+
+      expect(await geocoder.geocode(text("zzzzqqqq"))).toEqual({
+        status: "no-match",
+      });
+    });
+  });
+
+  describe("failures", () => {
+    it("retries once after a 5xx and returns the second response", async () => {
+      const requests = nominatim(json({}, 503), json([buffalo]));
+
+      const result = await geocoder.geocode(text("buffalo"));
+
+      expect(result.status).toBe("ok");
+      expect(requests).toHaveLength(2);
+    });
+
+    it("throws after a second 5xx, without a third attempt", async () => {
+      const requests = nominatim(json({}, 500));
+
+      await expect(geocoder.geocode(text("buffalo"))).rejects.toThrow(
+        GeocodeError,
+      );
+      expect(requests).toHaveLength(2);
+    });
+
+    it("retries once after a timeout", async () => {
+      const requests = nominatim(
+        async () => {
+          await delay(300);
+          return HttpResponse.json([]);
+        },
+        json([buffalo]),
+      );
+
+      const result = await geocoder.geocode(text("buffalo"));
+
+      expect(result.status).toBe("ok");
+      expect(requests).toHaveLength(2);
+    });
+
+    it("throws after a second timeout", async () => {
+      const requests = nominatim(async () => {
+        await delay(300);
+        return HttpResponse.json([]);
+      });
+
+      await expect(geocoder.geocode(text("buffalo"))).rejects.toThrow(
+        GeocodeError,
+      );
+      expect(requests).toHaveLength(2);
+    });
+
+    it("waits before the retry, to stay within 1 request per second", async () => {
+      const spaced = createNominatimGeocoder({
+        userAgent: USER_AGENT,
+        retryDelayMs: 60,
+      });
+      const times: number[] = [];
+      nominatim(
+        () => {
+          times.push(performance.now());
+          return HttpResponse.json({}, { status: 503 });
+        },
+        () => {
+          times.push(performance.now());
+          return HttpResponse.json([buffalo]);
+        },
+      );
+
+      await spaced.geocode(text("buffalo"));
+
+      expect(times[1] - times[0]).toBeGreaterThanOrEqual(55);
+    });
+
+    it.each([429, 400, 403, 404])(
+      "throws on %i without retrying",
+      async (status) => {
+        const requests = nominatim(json({}, status));
+
+        await expect(geocoder.geocode(text("buffalo"))).rejects.toThrow(
+          GeocodeError,
+        );
+        expect(requests).toHaveLength(1);
+      },
+    );
+
+    it.each([
+      ["an object instead of an array", { error: "Unable to geocode" }],
+      ["a hit without coordinates", [{ display_name: "Nowhere" }]],
+      ["a non-numeric latitude", [{ ...buffalo, lat: "north" }]],
+      ["an empty latitude", [{ ...buffalo, lat: "" }]],
+      ["an out-of-range latitude", [{ ...buffalo, lat: "95.0" }]],
+      ["an out-of-range longitude", [{ ...buffalo, lon: "-190.0" }]],
+      ["a hit without a display name", [{ lat: "1", lon: "2" }]],
+    ])("throws on a 200 body with %s", async (_label, body) => {
+      const requests = nominatim(json(body));
+
+      await expect(geocoder.geocode(text("buffalo"))).rejects.toThrow(
+        GeocodeError,
+      );
+      expect(requests).toHaveLength(1);
+    });
+
+    it("throws on a 200 body that is not JSON", async () => {
+      nominatim(() => HttpResponse.text("<html>busy</html>"));
+
+      await expect(geocoder.geocode(text("buffalo"))).rejects.toThrow(
+        GeocodeError,
+      );
+    });
+
+    it("keeps the query out of the error message, since errors are logged", async () => {
+      nominatim(json({}, 429));
+
+      const error = await geocoder
+        .geocode(text("1 private street, buffalo"))
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(GeocodeError);
+      expect((error as Error).message).not.toContain("private");
+      expect((error as Error).message).toContain("429");
+    });
+  });
+});
+
+/**
+ * `unstable_cache` reads its store from a global when called outside a render,
+ * so the real implementation runs in these tests against an in-memory store.
+ */
+function useIncrementalCacheStore() {
+  const store = new Map<string, { revalidate?: number }>();
+
+  beforeEach(() => {
+    store.clear();
+    Object.assign(globalThis, {
+      __incrementalCache: {
+        isOnDemandRevalidate: false,
+        generateSimpleCacheKey: async (key: string) => key,
+        get: async (key: string) =>
+          store.has(key) ? { isStale: false, value: store.get(key) } : null,
+        set: async (key: string, value: { revalidate?: number }) => {
+          store.set(key, value);
+        },
+      },
+    });
+  });
+
+  afterEach(() => {
+    Reflect.deleteProperty(globalThis, "__incrementalCache");
+  });
+
+  return store;
+}
+
+describe("withGeocodeCache", () => {
+  const store = useIncrementalCacheStore();
+  const cached = withGeocodeCache(geocoder);
+
+  it("serves a repeated query from the cache", async () => {
+    const requests = nominatim(json([buffalo]));
+
+    const first = await cached.geocode(text("buffalo"));
+    const second = await cached.geocode(text("buffalo"));
+
+    expect(second).toEqual(first);
+    expect(first.status).toBe("ok");
+    expect(requests).toHaveLength(1);
+  });
+
+  it("stores entries for 30 days", async () => {
+    nominatim(json([buffalo]));
+
+    await cached.geocode(text("buffalo"));
+
+    expect([...store.values()].map((entry) => entry.revalidate)).toEqual([
+      60 * 60 * 24 * 30,
+    ]);
+  });
+
+  it("caches a genuine empty result", async () => {
+    const requests = nominatim(json([]));
+
+    await cached.geocode(text("zzzzqqqq"));
+    const second = await cached.geocode(text("zzzzqqqq"));
+
+    expect(second).toEqual({ status: "no-match" });
+    expect(requests).toHaveLength(1);
+  });
+
+  it("keys entries by query", async () => {
+    const requests = nominatim(json([buffalo]));
+
+    await cached.geocode(text("buffalo"));
+    await cached.geocode(text("denver"));
+
+    expect(requests).toHaveLength(2);
+    expect(store.size).toBe(2);
+  });
+
+  it("keys a ZIP separately from the same digits as text", async () => {
+    const requests = nominatim(json([buffalo]));
+
+    await cached.geocode(zip("14201"));
+    await cached.geocode(text("14201"));
+
+    expect(requests).toHaveLength(2);
+  });
+
+  it.each([
+    ["a 5xx after the retry", json({}, 503)],
+    ["a 429", json({}, 429)],
+    ["a malformed 200 body", json({ error: "Unable to geocode" })],
+    [
+      "a timeout after the retry",
+      async () => {
+        await delay(300);
+        return HttpResponse.json([]);
+      },
+    ],
+  ] satisfies [string, Responder][])(
+    "stores nothing when the call throws on %s",
+    async (_label, failure) => {
+      nominatim(failure);
+      await expect(cached.geocode(text("buffalo"))).rejects.toThrow(
+        GeocodeError,
+      );
+      expect(store.size).toBe(0);
+
+      // The next request reaches upstream again instead of a cached failure.
+      server.resetHandlers();
+      const requests = nominatim(json([buffalo]));
+      const result = await cached.geocode(text("buffalo"));
+
+      expect(result.status).toBe("ok");
+      expect(requests).toHaveLength(1);
+    },
+  );
+});
+
+describe("getGeocoder", () => {
+  const store = useIncrementalCacheStore();
+
+  beforeEach(() => {
+    vi.stubEnv("NWS_USER_AGENT", "(env.example.test, env@example.test)");
+    vi.stubEnv("NWS_API_KEY", "test-key-0000");
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("identifies itself with NWS_USER_AGENT and caches the result", async () => {
+    const requests = nominatim(json([buffalo]));
+
+    await getGeocoder().geocode(text("buffalo"));
+    const second = await getGeocoder().geocode(text("buffalo"));
+
+    expect(second.status).toBe("ok");
+    expect(requests).toHaveLength(1);
+    expect(requests[0].headers.get("user-agent")).toBe(
+      "(env.example.test, env@example.test)",
+    );
+    expect(requests[0].headers.has("api-key")).toBe(false);
+    expect(store.size).toBe(1);
+  });
+});
