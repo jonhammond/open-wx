@@ -12,10 +12,14 @@ Endpoints and versions below were probed live on 2026-11-29.
 | `api.weather.gov` has no geocoding. It accepts only `lat,lon`. | A second service is needed to turn city / ZIP / address into coordinates. |
 | `api.weather.gov` serves no radar imagery (only `radarStation` metadata). | Radar comes from a separate NOAA service (MRMS WMS or RIDGE images). |
 | NWS requires an identifying `User-Agent` (empty UA returns 403); browsers cannot set it. | All NWS calls run server-side. Fits Server Components. |
-| NWS is moving to an API key. OpenAPI v3.12.2 lists a key header as a second scheme "being tested on certain endpoints"; docs say it will replace the User-Agent. Requests without a key still return 200 today. | Send both User-Agent and API key on every request from day one. |
+| NWS is moving to an API key. OpenAPI v3.12.2 lists a key header as a second scheme "being tested on certain endpoints"; docs say it will replace the User-Agent. Requests without a key still return 200 today. | Send both User-Agent and API key on every request from day one. If NWS begins validating keys, a self-chosen value may be rejected while keyless requests still pass, so a 401/403 triggers one retry without the key. |
 | The key header is `API-Key` (the name the spec's `apiKeyAuth` scheme and the Swagger "Authorize" dialog use); the scheme's description text calls it `X-Api-Key`. No issuance process is documented, and the wording ("no limits imposed based on the X-Api-Key string") points to a self-chosen string. Tested 2026-11-29: an arbitrary string under either header name returns 200; a key with an empty User-Agent still returns 403. | Send `API-Key` with a self-generated value (section 6). The User-Agent remains the header NWS actually enforces. Header name is one constant; re-check in milestone 0. |
 | `/points` 301-redirects coordinates with more than 4 decimals. | Round to 4 decimals before calling. |
 | Forecast responses send `cache-control: max-age=3600`; NWS returns intermittent 5xx. | Cache server-side, retry once, isolate failures per panel. |
+| Unrestricted Nominatim search for a bare ZIP (`q=75001`, tested 2026-11-29) returned the US hit first of five (others: UY, FR, EE, PL). Ranking is not guaranteed. | Route ZIP-shaped input to a structured `postalcode=` query restricted to US and territory country codes. |
+| WMS `GetCapabilities` for `conus_bref_qcd` (checked 2026-11-29) lists time frames about 2 min apart; the default `TIME` is the newest frame. | Radar refreshes every 2 min with a cache-busting parameter and no explicit `TIME`. |
+| Next.js replaces server-thrown error messages with a generic message and digest in production. | Expected states (no match, outside coverage, no forecast, no radar) are returned as values, never thrown. |
+| Vercel functions run in UTC; the viewer's browser has its own zone. | All times are formatted on the server in the location's `timeZone` from `/points`. |
 
 ## 2. Decisions
 
@@ -24,13 +28,18 @@ All are my calls unless marked. Change any before the build starts.
 | Area | Choice | Why |
 |---|---|---|
 | Forecast data | NWS API (yours) | Free, authoritative |
-| NWS auth | User-Agent and API key, both required config, both sent on every request (yours) | Matches where NWS is heading; no rework when the key becomes mandatory |
+| NWS auth | User-Agent and API key, both required config, both sent on every request (yours). On 401/403, one retry without the key, logged (mine) | Matches where NWS is heading; no rework when the key becomes mandatory. The fallback keeps a rejected self-chosen key from taking the app down |
 | Coverage | US + territories only | NWS limit; no second forecast provider |
 | Geocoder | Nominatim (OSM), server-side, cached | Keyless; handles city, ZIP, and street address in one endpoint |
 | Radar | MapLibre map + NOAA MRMS WMS layer; RIDGE loop GIF fallback | Official NOAA source, CORS-enabled, interactive |
 | Basemap | OpenFreeMap vector style | Keyless, no usage cap |
 | Location state | Single `?q=` URL param | Shareable links, no client state |
 | Per-panel isolation | `Suspense` + client error boundary per panel | Simpler than parallel routes for one page |
+| Expected states | No match, outside coverage, no forecast, and no radar are returned as a discriminated union and rendered on the server; only unexpected failures throw | Production redacts thrown server error messages, so a client boundary cannot tell them apart |
+| Times | Formatted on the server in the location's `timeZone` | Server is UTC and the viewer may be elsewhere |
+| 3-day cards | A leading "Tonight" card is extra; three full days always follow | Evening loads would otherwise show about 2.5 days |
+| Cache store | Chosen in milestone 0; expected `'use cache: remote'` | The default store is expected to be per-instance memory, which would void the 30 d geocode cache on serverless |
+| Abuse control | `robots.ts` disallows `/?q=`; per-IP rate limit in MVP | Every unique query costs one Nominatim call and about six NWS calls under this app's User-Agent |
 | Units | US customary only in MVP | Toggle is a stretch item |
 | Hosting | Vercel Hobby, served at `https://open-wx.jonhammond.org` (yours) | $0, native Next.js 16 support, no adapter or storage to provision |
 | Package manager | npm | Already installed (11.19) |
@@ -50,7 +59,7 @@ All are my calls unless marked. Change any before the build starts.
 
 | Option | Trade-off | Verdict |
 |---|---|---|
-| A. Nominatim | Keyless, all input types. Policy: max 1 req/s, identifying User-Agent, no autocomplete, must cache. | **Chosen** |
+| A. Nominatim | Keyless, all input types. Policy: max 1 req/s, identifying User-Agent, no autocomplete, must cache, OSM attribution required. | **Chosen** |
 | B. US Census geocoder | Keyless, official. Street addresses only; fails on city or ZIP alone. | Stretch: fallback for addresses |
 | C. Mapbox / Geoapify | Best quality, autocomplete. Needs an API key and secret management. | Swap-in later via the adapter interface |
 
@@ -66,14 +75,16 @@ All are my calls unless marked. Change any before the build starts.
 
 **MVP**
 - Search box accepting: `City, ST`, ZIP, street address, `lat,lon`; "Use my location" button (browser geolocation fills `lat,lon`)
-- Location header: resolved place name, plus "did you mean" links when the geocoder returns several matches
+- Location header: resolved place name (from the geocoder, or from `/points` `relativeLocation` for `lat,lon` and geolocation input), plus "did you mean" links when the geocoder returns several matches
 - Panels, each streaming independently with its own skeleton and error state:
   1. Active alerts banner
-  2. Current conditions (nearest observation station)
-  3. 3-day forecast cards (high/low, icon, short text, precip chance, wind)
+  2. Current conditions (nearest station with a fresh observation; shows station name and observation time)
+  3. 3-day forecast cards (high/low, icon, short text, precip chance, wind), plus a leading "Tonight" card when the first period is a night
   4. Hourly chart, next 72 h (temperature line, precip-probability bars)
   5. Radar map centered on the location, auto-refreshing every 2 min
-- States: empty (example location links), no geocode match, outside NWS coverage, upstream error with retry
+- States: empty (example location links), no geocode match, outside NWS coverage, no forecast for this point, no radar for this point, upstream error with retry
+- Footer: OpenStreetMap, OpenFreeMap / OpenMapTiles, and NOAA / NWS attribution; "not an official NWS product" disclaimer
+- `robots.ts` disallowing `/?q=`; per-IP rate limit; security headers
 - Responsive layout, dark mode, deployed to a live URL
 
 **Stretch**
@@ -83,7 +94,6 @@ All are my calls unless marked. Change any before the build starts.
 - Compare two locations side by side
 - Census fallback geocoder; non-CONUS MRMS mosaics
 - Per-location `generateMetadata` and OG image
-- Best-effort per-IP rate limit in `proxy.ts`
 
 **Non-goals:** accounts, database, saved server-side state, non-US forecasts, autocomplete, push notifications.
 
@@ -97,9 +107,10 @@ All are my calls unless marked. Change any before the build starts.
 | Validation | `zod` (upstream response schemas) | 4.6 |
 | Map | `maplibre-gl` (client-only, `next/dynamic`, `ssr: false`) | 6.20 |
 | Charts | `recharts` | 3.11 |
-| Icons | `lucide-react` (mapped from NWS icon codes) | latest |
+| Icons | `lucide-react` (mapped from NWS icon codes, `shortForecast` keywords as fallback) | 1.84 |
 | Unit tests | `vitest` | 5.1 |
-| E2E | `@playwright/test`, `msw` for upstream mocks | 1.65 |
+| E2E | `@playwright/test` | 1.65 |
+| Upstream mocks | `msw` (`msw/node`, inside the Next server process) | 3.0 |
 | Runtime | Node | 24 |
 
 MapLibre 6 and Next 16.4 APIs must be checked against current docs (context7) during the build, not written from memory.
@@ -113,7 +124,7 @@ MapLibre 6 and Next 16.4 APIs must be checked against current docs (context7) du
   page.tsx (static shell + search form)
     <Suspense> Dashboard(q)
         resolveLocation(q)        lat,lon regex match, else Nominatim
-        getPoint(lat, lon)        NWS /points -> grid, station, timezone
+        getPoint(lat, lon)        NWS /points -> grid, timeZone, radarStation, relativeLocation
         ├─ <Panel> Alerts         /alerts/active?point=
         ├─ <Panel> Current        /gridpoints/../stations -> /stations/{id}/observations/latest
         ├─ <Panel> Forecast3Day   /gridpoints/{wfo}/{x},{y}/forecast
@@ -121,16 +132,19 @@ MapLibre 6 and Next 16.4 APIs must be checked against current docs (context7) du
         └─ <Panel> Radar          client map; tiles go browser -> NOAA directly
 ```
 
-`<Panel>` = `Suspense` (skeleton fallback) + error boundary (message and retry).
+`<Panel>` = `Suspense` (skeleton fallback) + error boundary (message and retry). Retry calls `router.refresh()` inside a transition and then resets the boundary, since a reset alone re-renders the same failed payload (confirm the current API in the Next 16.4 docs).
+
+`resolveLocation` and `getPoint` return a discriminated union (`ok` / `no-match` / `outside-coverage`) and `Dashboard` renders the matching state. Panels do the same for `no-forecast` and `no-radar`. Only unexpected upstream failures throw into the error boundary.
 
 **Files**
 
 ```
 app/
-  layout.tsx, page.tsx, globals.css, not-found.tsx
+  layout.tsx, page.tsx, globals.css, not-found.tsx, error.tsx, global-error.tsx, robots.ts
 components/
   search-form.tsx              client; GET form to /?q=, geolocation button
   panel.tsx                    Suspense + error boundary wrapper
+  footer.tsx                   data attribution + disclaimer
   panels/alerts.tsx            server
   panels/current-conditions.tsx server
   panels/forecast-3day.tsx     server
@@ -139,12 +153,15 @@ components/
 lib/
   location/parse.ts            lat,lon detection, normalization, rounding
   location/geocode.ts          Geocoder interface + Nominatim adapter
-  nws/client.ts                fetch wrapper: User-Agent + API key headers, Accept, one retry, typed errors
+  nws/client.ts                fetch wrapper: User-Agent + API key headers, Accept, 8 s timeout, one retry on 5xx/timeout, keyless retry on 401/403, typed errors
   env.ts                       Zod-validated server env; throws at startup if a required var is missing
   nws/schemas.ts               Zod schemas
   nws/{points,forecast,observations,alerts}.ts
   forecast/group-days.ts       12 h periods -> 3 day cards
   units.ts                     SI -> US conversion for observations
+  time.ts                      formatting in the location's timeZone
+proxy.ts                       per-IP rate limit (unless a Vercel Firewall rule covers it)
+next.config.ts                 cacheComponents, security headers
 e2e/                           Playwright specs + MSW fixtures
 ```
 
@@ -154,12 +171,17 @@ e2e/                           Playwright specs + MSW fixtures
 |---|---|---|
 | Geocode result | 30 d | normalized query string |
 | `/points` | 1 d | rounded lat,lon |
+| Station list for a grid | 1 d | grid ID + x,y |
 | Forecast, hourly | 30 min | grid ID + x,y |
 | Latest observation | 5 min | station ID |
 | Alerts | 60 s | rounded lat,lon |
 | Radar tiles | browser cache, 120 s upstream | n/a |
 
-Confirm at build time whether the default `'use cache'` store persists across serverless invocations on Vercel or needs the remote variant.
+Cache rules:
+
+- **Store:** the default `'use cache'` store is expected to be per-instance memory, which does not persist across serverless invocations. Milestone 0 confirms this against the Next 16.4 and Vercel docs and selects the store (expected: `'use cache: remote'`). The 30 d geocode cache is the main Nominatim-policy mitigation, so it must be persistent.
+- **No negative caching of failures:** only successful upstream responses are cached. A geocoder 429/5xx or timeout throws and is never stored as "no match". A genuine empty result is cached.
+- **Radar refresh:** each refresh changes the tile URL with a timestamp parameter, since MapLibre keeps tiles for an unchanged URL. `TIME` is omitted so the WMS serves the newest frame.
 
 **Config**
 
@@ -175,7 +197,12 @@ Notes on the suggested values:
 - **API key:** NWS issues no keys today, so the value is self-chosen. A random token is preferred over a readable name: it is unique to this app, and nobody else can reuse it if NWS later attaches identity or limits to the key. Use the same value in every environment so NWS sees one consistent client. Swap in an NWS-issued key if issuance starts.
 - Real values go in `.env.local` and Vercel project env only. `.env.example` carries the variable names with empty values.
 
-Commit `.env.example` only. Startup fails fast if `NWS_USER_AGENT` or `NWS_API_KEY` is missing. Both are set in Vercel project env for preview and production.
+Commit `.env.example` only. Startup fails fast if `NWS_USER_AGENT` or `NWS_API_KEY` is missing. Both are set in Vercel project env for preview and production. CI and E2E runs use dummy values for both.
+
+**Security headers** (`next.config.ts`)
+
+- `Content-Security-Policy`: `worker-src blob:` for MapLibre workers; `connect-src` and `img-src` entries for the OpenFreeMap hosts, `opengeo.ncep.noaa.gov`, and `radar.weather.gov`. Exact directives are taken from the MapLibre 6 and Next 16.4 CSP docs, including how Next's inline streaming scripts are allowed (nonce or hash). Ship as `Content-Security-Policy-Report-Only` first and enforce after a clean run.
+- `Permissions-Policy: geolocation=(self)`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`.
 
 **Deployment**
 
@@ -187,31 +214,40 @@ Commit `.env.example` only. Startup fails fast if `NWS_USER_AGENT` or `NWS_API_K
 ## 7. Logic worth specifying
 
 - **Query parsing:** `^\s*-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?\s*$` with range checks means coordinates; everything else goes to the geocoder. Cap input at 200 chars.
-- **Geocode ranking:** one unrestricted Nominatim call (`limit=5`), US and territory hits sorted first. Top hit is used; the rest become "did you mean" links.
-- **3-day grouping:** walk the 12 h periods; each `isDaytime: true` period starts a new card and the following night period joins it. A leading night period ("Tonight") becomes a night-only first card. Take the first 3 cards.
-- **Current conditions:** stations arrive nearest-first; use the first whose latest observation has a non-null temperature (try up to 3), else fall back to hourly period 0 and label it "forecast".
-- **Radar source:** inside the CONUS bounding box, use the WMS layer; otherwise render the RIDGE GIF for `radarStation`.
-- **Error mapping:** `/points` 404 -> outside coverage; geocoder empty -> no match; NWS 5xx after one retry -> panel error with retry; missing forecast URL (marine point) -> "no forecast for this point".
+- **ZIP input:** `^\d{5}(-\d{4})?$` uses Nominatim's structured `postalcode=` query with `countrycodes=us,pr,gu,vi,as,mp` instead of free-form search.
+- **Geocode ranking:** one unrestricted Nominatim call (`limit=5`), US and territory hits (`us`, `pr`, `gu`, `vi`, `as`, `mp`) sorted first. Top hit is used; the rest become "did you mean" links.
+- **Place name:** geocoded queries use the geocoder's display name. `lat,lon` and geolocation input skip the geocoder, so the header uses `/points` `relativeLocation` (city, state).
+- **Geolocation:** round to 3 decimals (about 100 m) before writing `?q=`, since the value lands in the URL, browser history, and logs.
+- **3-day grouping:** walk the 12 h periods; each `isDaytime: true` period starts a new card and the following night period joins it. A leading night period ("Tonight", "Overnight") becomes an extra night-only card. Output is that card if present, then the first 3 day cards.
+- **Current conditions:** stations arrive nearest-first; use the first whose latest observation has a non-null temperature and a timestamp under 90 min old (try up to 3), else fall back to hourly period 0 and label it "forecast". Show the station name and observation time.
+- **Radar source:** inside the CONUS bounding box, use the WMS layer; otherwise render the RIDGE GIF for `radarStation`. If `radarStation` is null, show "no radar for this point".
+- **Icons:** parse the condition code from the period `icon` URL; if the field is absent or the code is unrecognized, match keywords in `shortForecast`. Check at milestone 2 whether the spec marks `icon` deprecated; if so, make `shortForecast` the primary source.
+- **Time zones:** day labels, hourly axis ticks, alert onset and expiry, and observation time are formatted with `Intl.DateTimeFormat` in the `/points` `timeZone`. The chart receives pre-formatted labels, so the browser's zone is never used.
+- **Timeouts and retries:** every upstream fetch uses `AbortSignal.timeout(8000)`. One retry on 5xx or timeout only. 4xx is not retried, except NWS 401/403, which retries once without `API-Key` and logs a warning that omits the key value.
+- **State mapping:** returned as values: `/points` 404 -> outside coverage; geocoder empty -> no match; missing forecast URL (marine point) -> "no forecast for this point"; null `radarStation` outside CONUS -> no radar. Thrown: NWS 5xx or timeout after one retry, geocoder 429/5xx or timeout -> error boundary with retry.
 
 ## 8. Build sequence
 
 | # | Milestone | Done when |
 |---|---|---|
-| 0 | Scaffold with `create-next-app` in a temp dir, move into repo, merge `.gitignore` / `AGENTS.md`; ESLint, Vitest, Playwright, CI workflow. Re-check NWS key issuance and header name; put the real User-Agent in `.env.local` and Vercel env; generate the API key value; add `env.ts` and `.env.example` | `npm run lint && npm test && npm run build` pass in CI; a live NWS call with both headers returns 200 |
+| 0 | Scaffold with `create-next-app` in a temp dir, move into repo, merge `.gitignore` / `AGENTS.md`; ESLint, Vitest, Playwright, CI workflow. Re-check NWS key issuance and header name; put the real User-Agent in `.env.local` and Vercel env; generate the API key value; add `env.ts` and `.env.example`. Fill in the empty `AGENTS.md` sections. Choose the cache store. Prove MSW intercepts server-side `fetch` under Turbopack. Check whether a Vercel Firewall rate-limit rule is available on Hobby | `npm run lint && npm test && npm run build` pass in CI; a live NWS call with both headers returns 200; a cached value survives a cold start on a preview deploy; an MSW-mocked fetch is served under `next start` |
 | 1 | `lib/location` (parse + geocode) | Unit tests cover each input type |
-| 2 | `lib/nws` client, schemas, endpoint functions; recorded fixtures | Schemas parse live and fixture responses |
-| 3 | Page shell, search form, URL state, empty / no-match / out-of-coverage states | `/?q=` round-trips for every input type |
-| 4 | Alerts, current conditions, 3-day, hourly panels with skeletons and error boundaries | Panels stream independently under throttling |
+| 2 | `lib/nws` client (timeout, retry, keyless fallback), schemas, endpoint functions; recorded fixtures | Schemas parse live and fixture responses; client tests cover timeout, 5xx retry, and 401/403 fallback |
+| 3 | Page shell, search form, URL state, footer, `robots.ts`, rate limit, empty / no-match / out-of-coverage states | `/?q=` round-trips for every input type; excess requests from one IP are rejected |
+| 4 | Alerts, current conditions, 3-day, hourly panels with skeletons and error boundaries | Panels stream independently under throttling; times match the location's zone for a location outside the viewer's zone |
 | 5 | Radar map + GIF fallback + auto-refresh | Radar renders for a CONUS and a non-CONUS location |
-| 6 | Responsive, dark mode, accessibility pass, metadata | Lighthouse 95+ |
+| 6 | Responsive, dark mode, metadata, security headers, accessibility pass (data-table alternative for the chart, alert severity not conveyed by color alone, text alternative for the radar) | Lighthouse 95+ in all four categories on a `/?q=` result page; no CSP violations in the console |
 | 7 | E2E against MSW fixtures, README (screenshot, decisions and trade-offs, Lighthouse), deploy to Vercel, attach custom domain | `https://open-wx.jonhammond.org` serves the app over TLS; URL at top of README |
 
-Estimate: 2 days for milestones 0-7.
+Estimate: 2 to 3 days for milestones 0-7.
 
 ## 9. Testing
 
-- **Unit (Vitest):** `parse.ts`, `group-days.ts` (day-start and night-start cases), `units.ts`, Zod schemas against fixtures, geocode ranking.
+- **Unit (Vitest):** `parse.ts`, `group-days.ts` (day-start and night-start cases), `units.ts`, Zod schemas against fixtures, geocode ranking, `time.ts`, observation freshness selection, NWS client timeout / retry / keyless fallback.
 - **E2E (Playwright):** upstream mocked with MSW on the server (`MOCK_UPSTREAM=1`), since server-side fetches are invisible to `page.route`. Specs: search by city, ZIP, coordinates; non-US query shows coverage state; one panel failing leaves the others rendered.
+  - MSW runs inside the Next server process, so specs cannot swap handlers per test. Failure cases are fixture locations hard-wired to fail (for example, one coordinate whose forecast returns 500).
+  - `'use cache'` holds mocked responses across specs, so each spec uses its own coordinates.
+  - `onUnhandledRequest: 'error'`, so a run never reaches live NWS or Nominatim. The non-US spec uses a query with no US match.
 - **Manual:** live run with `City, ST`, ZIP, address, `lat,lon`, a non-US city, an Alaska or Hawaii location; network throttled to confirm streaming.
 - **CI:** GitHub Actions running lint, typecheck, unit, E2E, build.
 
@@ -219,13 +255,16 @@ Estimate: 2 days for milestones 0-7.
 
 | Risk | Mitigation |
 |---|---|
-| Nominatim 1 req/s policy on a public URL | 30 d cache, input cap, `Geocoder` interface allows swapping to a keyed provider; rate limit as stretch |
-| NWS starts issuing keys or changes the header name | Re-checked in milestone 0; header name is one constant; replacing the self-generated value with an issued key is an env change only |
+| Nominatim 1 req/s policy on a public URL | 30 d persistent cache, input cap, per-IP rate limit, `robots.ts`; `Geocoder` interface allows swapping to a keyed provider |
+| Crawlers or scripts enumerating `?q=` | `robots.ts` disallows `/?q=`, per-IP rate limit, 200-char input cap |
+| NWS starts issuing or validating keys, or changes the header name | Re-checked in milestone 0; header name is one constant; keyless retry on 401/403 keeps the app up; replacing the self-generated value with an issued key is an env change only |
 | Vercel Hobby quota exhausted (shared with the existing project) or terms change | Caching keeps usage far below quota at demo traffic; overage pauses rather than bills; Cloudflare Workers Paid ($5/month) is the fallback |
 | NWS intermittent 5xx and stale grids | One retry, per-panel error boundary, hourly fallback for current conditions |
 | MRMS WMS outage or URL change | RIDGE GIF fallback; IEM tiles as backup source |
 | MapLibre bundle weight vs Lighthouse target | Dynamic import, load map after the forecast panels |
-| `'use cache'` behavior differs from expectation on serverless | Verify against Next 16.4 docs at milestone 2 |
+| `'use cache'` default store does not persist on serverless | Verified and store chosen in milestone 0; `'use cache: remote'` is the expected choice |
+| CSP breaks MapLibre or Next streaming | Ship as `Report-Only` first; enforce after a clean run |
+| MSW does not intercept Next's server-side `fetch` under Turbopack | Proven in milestone 0; fallback is a local stub HTTP server with upstream base URLs overridden by env |
 
 ## 11. Resume line
 
