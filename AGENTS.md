@@ -26,7 +26,7 @@ open-wx is a weather dashboard for any US location: live radar, current conditio
 | Charts | `recharts` 3.11 |
 | Icons | `lucide-react` 1.84 |
 | Tests | `vitest` 5.1, `@playwright/test` 1.65, `msw` 3.0 |
-| Runtime | Node 24, npm |
+| Runtime | Node 26, npm |
 
 Commands (available after the milestone 0 scaffold): `npm run lint`, `npm test`, `npm run build`.
 
