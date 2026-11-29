@@ -39,8 +39,8 @@ All are my calls unless marked. Change any before the build starts.
 | Expected states | No match, outside coverage, no forecast, and no radar are returned as a discriminated union and rendered on the server; only unexpected failures throw | Production redacts thrown server error messages, so a client boundary cannot tell them apart |
 | Times | Formatted on the server in the location's `timeZone`; the radar timestamp is formatted in the browser with the same explicit `timeZone` | Server is UTC and the viewer may be elsewhere. The radar frame changes after load, so the server cannot format it |
 | 3-day cards | A leading "Tonight" card is extra; three full days always follow | Evening loads would otherwise show about 2.5 days |
-| Cache store | Chosen in milestone 0; expected `'use cache: remote'` | The default store is expected to be per-instance memory, which would void the 30 d geocode cache on serverless |
-| Abuse control | `robots.ts` disallows `/?q=`; per-IP rate limit in MVP | Every unique query costs one Nominatim call and about six NWS calls under this app's User-Agent |
+| Cache store | Chosen in milestone 0: `'use cache: remote'` for NWS data; `unstable_cache` around the geocoder's fetch and schema parse | The default `'use cache'` store is per-instance memory. `'use cache: remote'` is shared across instances, but its keys include the deployment ID, so every deploy starts empty. That is fine for lifetimes of a day or less and not for the 30 d geocode cache. The Next docs name `unstable_cache` as the store for non-`fetch` results that must persist across deploys; wrapping fetch plus parse means only a validated result is stored |
+| Abuse control | `robots.ts` disallows `/?q=`; per-IP rate limit in MVP. Milestone 0 confirmed a Vercel WAF rate-limit rule is available on Hobby (1 rule per project, fixed window of 10 s to 10 min, keyed by IP or JA4, 1M allowed requests included); milestone 3 picks between that rule and `proxy.ts` | Every unique query costs one Nominatim call and about six NWS calls under this app's User-Agent |
 | Typeface | Avenir (yours), from the system font stack with no webfont (mine) | Avenir ships with macOS and iOS. It is a commercial typeface, so serving it as a webfont needs a paid license. Other platforms get the fallback sans |
 | Units | US customary only in MVP | Toggle is a stretch item |
 | Hosting | Vercel Hobby, served at `https://open-wx.jonhammond.org` (yours) | $0, native Next.js 16 support, no adapter or storage to provision |
@@ -113,7 +113,7 @@ All are my calls unless marked. Change any before the build starts.
 | Unit tests | `vitest` | 5.1 |
 | E2E | `@playwright/test` | 1.65 |
 | Upstream mocks | `msw` (`msw/node`, inside the Next server process) | 3.0 |
-| Runtime | Node | 24 |
+| Runtime | Node | 26 |
 
 MapLibre 6 and Next 16.4 APIs must be checked against current docs (context7) during the build, not written from memory.
 
@@ -168,11 +168,11 @@ next.config.ts                 cacheComponents, security headers
 e2e/                           Playwright specs + MSW fixtures
 ```
 
-**Caching** (`cacheComponents: true`; `'use cache'` + `cacheLife` in `lib/` data functions)
+**Caching** (`cacheComponents: true`; `'use cache: remote'` + `cacheLife` in `lib/` data functions; the geocoder uses `unstable_cache` instead)
 
 | Data | Lifetime | Key |
 |---|---|---|
-| Geocode result | 30 d | normalized query string |
+| Geocode result | 30 d (`unstable_cache`) | normalized query string |
 | `/points` | 1 d | rounded lat,lon |
 | Station list for a grid | 1 d | grid ID + x,y |
 | Forecast, hourly | 30 min | grid ID + x,y |
@@ -183,8 +183,9 @@ e2e/                           Playwright specs + MSW fixtures
 
 Cache rules:
 
-- **Store:** the default `'use cache'` store is expected to be per-instance memory, which does not persist across serverless invocations. Milestone 0 confirms this against the Next 16.4 and Vercel docs and selects the store (expected: `'use cache: remote'`). The 30 d geocode cache is the main Nominatim-policy mitigation, so it must be persistent.
-- **No negative caching of failures:** only successful upstream responses are cached. A geocoder 429/5xx or timeout throws and is never stored as "no match". A genuine empty result is cached.
+- **Store:** confirmed in milestone 0 against the Next 16.4 docs. The default `'use cache'` store is per-instance memory, which does not persist across serverless invocations, so NWS data functions use `'use cache: remote'` (on Vercel, the Runtime Cache). Remote entries are keyed by deployment and do not carry over to a new deploy.
+- **Geocoder store:** the 30 d geocode cache is the main Nominatim-policy mitigation and must outlive deploys, so the Nominatim adapter wraps its fetch and Zod parse in `unstable_cache(fn, ['geocode'], { revalidate: 2592000 })`, keyed by the normalized query. The function throws on a non-200 response, a timeout, or a body that fails the schema, so only a validated result (including a genuine empty one) is stored. The plain `fetch` cache also persists across deploys but stores any `200` body before it is validated, and `revalidateTag` cannot evict from a render, so a malformed `200` would be kept for 30 d. `unstable_cache` is a legacy API that the 16.4 docs keep for exactly this case; move to `'use cache: remote'` once its entries persist across deployments. Milestone 1 tests that a throwing call stores nothing; `/probe` shows both stores so persistence across a deploy can be checked on a preview.
+- **No negative caching of failures:** only successful upstream responses are cached. A geocoder 429/5xx or timeout throws and is never stored as "no match" (the geocoder function throws inside `unstable_cache`, and a `'use cache'` function that throws stores nothing; milestones 1 and 2 test both). A genuine empty result is cached.
 - **Radar refresh:** the client fetches `GetCapabilities` every 60 s while the tab is visible, and once more when the tab becomes visible again. When the `time` dimension's `default` changes, the tile URL's `TIME` is set to the new value, which makes MapLibre load that frame. An unchanged frame causes no tile requests. If the lookup fails, the layer falls back to no `TIME` plus a timestamp parameter every 2 min, since MapLibre keeps tiles for an unchanged URL.
 
 **Config**
@@ -253,7 +254,8 @@ Estimate: 2 to 3 days for milestones 0-7.
 - **E2E (Playwright):** upstream mocked with MSW on the server (`MOCK_UPSTREAM=1`), since server-side fetches are invisible to `page.route`. Specs: search by city, ZIP, coordinates; non-US query shows coverage state; one panel failing leaves the others rendered.
   - MSW runs inside the Next server process, so specs cannot swap handlers per test. Failure cases are fixture locations hard-wired to fail (for example, one coordinate whose forecast returns 500).
   - `'use cache'` holds mocked responses across specs, so each spec uses its own coordinates.
-  - `onUnhandledRequest: 'error'`, so a run never reaches live NWS or Nominatim. The non-US spec uses a query with no US match.
+  - MSW replaces global `fetch` above the layer where Next applies its `fetch` cache, so mocked responses are never `fetch`-cached (found in milestone 0). Function-level caches (`'use cache'`, `unstable_cache`) are unaffected, so the geocoder cache is active in E2E runs; only `fetch`-level caching cannot be asserted there.
+  - `onUnhandledFrame: 'error'` (the MSW 3 name for `onUnhandledRequest`), so a run never reaches live NWS or Nominatim. The non-US spec uses a query with no US match.
   - Radar requests start in the browser, so `GetCapabilities` and tile requests are mocked with `page.route`, not MSW. Specs: the label shows the fixture frame time in the location's zone and the tile requests carry that `TIME`; a failing `GetCapabilities` yields the "Latest radar" label with the map still rendered.
 - **Manual:** live run with `City, ST`, ZIP, address, `lat,lon`, a non-US city, an Alaska or Hawaii location; network throttled to confirm streaming.
 - **CI:** GitHub Actions running lint, typecheck, unit, E2E, build.
@@ -265,12 +267,14 @@ Estimate: 2 to 3 days for milestones 0-7.
 | Nominatim 1 req/s policy on a public URL | 30 d persistent cache, input cap, per-IP rate limit, `robots.ts`; `Geocoder` interface allows swapping to a keyed provider |
 | Crawlers or scripts enumerating `?q=` | `robots.ts` disallows `/?q=`, per-IP rate limit, 200-char input cap |
 | NWS starts issuing or validating keys, or changes the header name | Re-checked in milestone 0; header name is one constant; keyless retry on 401/403 keeps the app up; replacing the self-generated value with an issued key is an env change only |
+| Runtime Cache allowance on Hobby (1M reads and 200K writes per month, shared by all projects on the account; 2 MB per item) is exceeded | The cache pauses for the rest of the period instead of billing, and every request then goes upstream. Alerts (60 s) and observations (5 min) are the main writers; lengthen those lifetimes if usage approaches the allowance |
 | Vercel Hobby quota exhausted (shared with the existing project) or terms change | Caching keeps usage far below quota at demo traffic; overage pauses rather than bills; Cloudflare Workers Paid ($5/month) is the fallback |
 | NWS intermittent 5xx and stale grids | One retry, per-panel error boundary, hourly fallback for current conditions |
 | MRMS WMS outage or URL change | RIDGE GIF fallback; IEM tiles as backup source |
 | `GetCapabilities` format changes, or MRMS stops publishing new frames | A parse failure degrades to the unpinned layer and a "Latest radar" label; a newest frame older than 15 min is labeled "delayed" |
 | MapLibre bundle weight vs Lighthouse target | Dynamic import, load map after the forecast panels |
-| `'use cache'` default store does not persist on serverless | Verified and store chosen in milestone 0; `'use cache: remote'` is the expected choice |
+| `'use cache'` default store does not persist on serverless | Verified in milestone 0; NWS data uses `'use cache: remote'` |
+| `'use cache: remote'` entries are dropped on every deploy | Accepted for NWS data (lifetimes of 1 d or less). The geocoder uses `unstable_cache`, which persists across deploys |
 | CSP breaks MapLibre or Next streaming | Ship as `Report-Only` first; enforce after a clean run |
 | MSW does not intercept Next's server-side `fetch` under Turbopack | Proven in milestone 0; fallback is a local stub HTTP server with upstream base URLs overridden by env |
 
