@@ -1,0 +1,12 @@
+version: 2
+updates:
+  # Keeps the SHA pins in .github/workflows current. The cooldown matches the
+  # 7-day minimum release age the pins were chosen with.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "daily"
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "[actions] "

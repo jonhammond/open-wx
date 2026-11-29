@@ -26,26 +26,29 @@ open-wx is a weather dashboard for any US location: live radar, current conditio
 | Charts | `recharts` 3.11 |
 | Icons | `lucide-react` 1.84 |
 | Tests | `vitest` 5.1, `@playwright/test` 1.65, `msw` 3.0 |
-| Runtime | Node 24, npm |
+| Runtime | Node 26 (`.nvmrc`, `engines`), npm |
 
-Commands (available after the milestone 0 scaffold): `npm run lint`, `npm test`, `npm run build`.
+Commands: `npm run lint`, `npm run typecheck`, `npm test` (Vitest, `lib/**/*.test.ts`), `npm run test:e2e` (Playwright; builds, then runs `next start` on port 3100 with `MOCK_UPSTREAM=1`), `npm run build`. CI (`.github/workflows/ci.yaml`) runs all of them on pull requests and on `main`.
 
 Check Next 16.4 and MapLibre 6 APIs against current docs before writing code; do not rely on memory.
 
 ## Core
 
 - Location state is the single `?q=` URL param. No client-side location state.
-- Data access lives in `lib/`. Functions use `'use cache'` with `cacheLife`, and cache only successful upstream responses.
+- Data access lives in `lib/`. NWS functions use `'use cache: remote'` with `cacheLife` (the default `'use cache'` store is per-instance memory). The geocoder wraps fetch plus schema parse in `unstable_cache` (30 d) because remote entries are dropped on every deploy. Cache only successful upstream responses.
 - Every upstream call goes through the client wrapper: User-Agent and `API-Key` headers, 8 s timeout, one retry on 5xx or timeout.
 - Upstream responses are parsed with Zod schemas before use.
 - Expected states (no match, outside coverage, no forecast, no radar) are returned as a discriminated union. Only unexpected failures throw.
-- Times are formatted on the server in the location's `timeZone` from `/points`.
-- Env is validated in `lib/env.ts`. `NWS_USER_AGENT` and `NWS_API_KEY` are required and server-only. Real values live in `.env.local` and Vercel project env.
+- Times are formatted on the server in the location's `timeZone` from `/points`. One exception: the radar timestamp changes in the browser after load, so it is formatted there with the same explicit `timeZone`, never the browser's zone.
+- Env is validated in `lib/env.ts` and read through `getEnv()`; `instrumentation.ts` calls it at startup, so a missing value stops the server. `NWS_USER_AGENT` and `NWS_API_KEY` are required and server-only. Real values live in `.env.local` and Vercel project env.
+- E2E upstream mocks are MSW handlers in `e2e/mocks/`, started inside the Next server by `instrumentation.ts` when `MOCK_UPSTREAM=1`. Unhandled requests fail (`onUnhandledFrame: 'error'`). MSW bypasses Next's `fetch` cache, so `fetch`-level caching cannot be asserted in E2E.
+- `app/probe` is a milestone 0 diagnostics page (cache stores, live NWS headers). It is served only on preview deployments, in development, and in E2E runs; delete it when milestone 3 lands the real page.
 
 ## Design
 
 - Each panel is a `Suspense` boundary with a skeleton plus an error boundary with retry. One panel failing must not affect the others.
 - US customary units. Responsive layout. Dark mode.
+- Typeface: Avenir from the system font stack (`Avenir, "Avenir Next", "Segoe UI", system-ui, sans-serif`), with `"Avenir Next Condensed"` first for the large temperature. No webfont files, `next/font`, or font requests.
 - Accessibility: data-table alternative for the chart, alert severity not conveyed by color alone, text alternative for the radar.
 - Footer carries OpenStreetMap, OpenFreeMap / OpenMapTiles, and NOAA / NWS attribution and the "not an official NWS product" disclaimer.
 - Target: Lighthouse 95+ in all four categories on a `/?q=` result page.
@@ -65,3 +68,13 @@ Check Next 16.4 and MapLibre 6 APIs against current docs before writing code; do
 - Force push to main
 - Commit secrets or .env files to the repository
 - Put the contact email or the API key value in any committed file (`.env.example`, README, tests, fixtures, CI config)
+
+<!-- BEGIN:nextjs-agent-rules -->
+
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->
