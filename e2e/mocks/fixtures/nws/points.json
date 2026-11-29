@@ -1,0 +1,112 @@
+{
+  "@context": [
+    "https://geojson.org/geojson-ld/geojson-context.jsonld",
+    {
+      "@version": "1.1",
+      "wx": "https://api.weather.gov/ontology#",
+      "s": "https://schema.org/",
+      "geo": "http://www.opengis.net/ont/geosparql#",
+      "unit": "http://codes.wmo.int/common/unit/",
+      "@vocab": "https://api.weather.gov/ontology#",
+      "geometry": {
+        "@id": "s:GeoCoordinates",
+        "@type": "geo:wktLiteral"
+      },
+      "city": "s:addressLocality",
+      "state": "s:addressRegion",
+      "distance": {
+        "@id": "s:Distance",
+        "@type": "s:QuantitativeValue"
+      },
+      "bearing": {
+        "@type": "s:QuantitativeValue"
+      },
+      "value": {
+        "@id": "s:value"
+      },
+      "unitCode": {
+        "@id": "s:unitCode",
+        "@type": "@id"
+      },
+      "forecastOffice": {
+        "@type": "@id"
+      },
+      "forecastGridData": {
+        "@type": "@id"
+      },
+      "publicZone": {
+        "@type": "@id"
+      },
+      "county": {
+        "@type": "@id"
+      }
+    }
+  ],
+  "id": "https://api.weather.gov/points/42.8867,-78.8784",
+  "type": "Feature",
+  "geometry": {
+    "type": "Point",
+    "coordinates": [
+      -78.8784,
+      42.8867
+    ]
+  },
+  "properties": {
+    "@id": "https://api.weather.gov/points/42.8867,-78.8784",
+    "@type": "wx:Point",
+    "cwa": "BUF",
+    "type": "land",
+    "forecastOffice": "https://api.weather.gov/offices/BUF",
+    "gridId": "BUF",
+    "gridX": 36,
+    "gridY": 47,
+    "forecast": "https://api.weather.gov/gridpoints/BUF/36,47/forecast",
+    "forecastHourly": "https://api.weather.gov/gridpoints/BUF/36,47/forecast/hourly",
+    "forecastGridData": "https://api.weather.gov/gridpoints/BUF/36,47",
+    "observationStations": "https://api.weather.gov/gridpoints/BUF/36,47/stations",
+    "relativeLocation": {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -78.8596862,
+          42.8924919
+        ]
+      },
+      "properties": {
+        "city": "Buffalo",
+        "state": "NY",
+        "distance": {
+          "unitCode": "wmoUnit:m",
+          "value": 0
+        },
+        "bearing": {
+          "unitCode": "wmoUnit:degree_(angle)",
+          "value": 0
+        }
+      }
+    },
+    "forecastZone": "https://api.weather.gov/zones/forecast/NYZ010",
+    "county": "https://api.weather.gov/zones/county/NYC029",
+    "fireWeatherZone": "https://api.weather.gov/zones/fire/NYZ201",
+    "timeZone": "America/New_York",
+    "radarStation": "KBUF",
+    "astronomicalData": {
+      "sunrise": "2026-11-29T07:24:38-05:00",
+      "sunset": "2026-11-29T16:43:07-05:00",
+      "transit": "2026-11-29T12:03:52-05:00",
+      "civilTwilightBegin": "2026-11-29T06:53:12-05:00",
+      "civilTwilightEnd": "2026-11-29T17:14:33-05:00",
+      "nauticalTwilightBegin": "2026-11-29T06:18:04-05:00",
+      "nauticalTwilightEnd": "2026-11-29T17:49:41-05:00",
+      "astronomicalTwilightBegin": "2026-11-29T05:44:01-05:00",
+      "astronomicalTwilightEnd": "2026-11-29T18:23:44-05:00"
+    },
+    "nwr": {
+      "transmitter": "KEB98",
+      "sameCode": "036029",
+      "areaBroadcast": "https://api.weather.gov/radio/KEB98/broadcast",
+      "pointBroadcast": "https://api.weather.gov/points/42.8867,-78.8784/radio"
+    }
+  }
+}

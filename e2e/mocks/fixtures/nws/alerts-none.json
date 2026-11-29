@@ -1,0 +1,9 @@
+{
+  "@context": {
+    "@version": "1.1"
+  },
+  "type": "FeatureCollection",
+  "features": [],
+  "title": "Current watches, warnings, and advisories for 42.8867 N, 78.8784 W",
+  "updated": "2026-11-29T23:15:24+00:00"
+}

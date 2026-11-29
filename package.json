@@ -10,6 +10,7 @@
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:live": "NWS_LIVE=1 node --env-file-if-exists=.env.local node_modules/vitest/vitest.mjs run lib/nws/live.test.ts --testTimeout=30000",
     "test:e2e": "playwright test"
   },
   "dependencies": {

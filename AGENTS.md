@@ -28,7 +28,7 @@ open-wx is a weather dashboard for any US location: live radar, current conditio
 | Tests | `vitest` 5.1, `@playwright/test` 1.65, `msw` 3.0 |
 | Runtime | Node 26 (`.nvmrc`, `engines`), npm |
 
-Commands: `npm run lint`, `npm run typecheck`, `npm test` (Vitest, `lib/**/*.test.ts`), `npm run test:e2e` (Playwright; builds, then runs `next start` on port 3100 with `MOCK_UPSTREAM=1`), `npm run build`. CI (`.github/workflows/ci.yaml`) runs all of them on pull requests and on `main`.
+Commands: `npm run lint`, `npm run typecheck`, `npm test` (Vitest, `lib/**/*.test.ts`), `npm run test:live` (opt-in; the same NWS functions against the real api.weather.gov), `npm run test:e2e` (Playwright; builds, then runs `next start` on port 3100 with `MOCK_UPSTREAM=1`), `npm run build`. CI (`.github/workflows/ci.yaml`) runs all of them on pull requests and on `main`.
 
 Check Next 16.4 and MapLibre 6 APIs against current docs before writing code; do not rely on memory.
 
@@ -42,7 +42,8 @@ Check Next 16.4 and MapLibre 6 APIs against current docs before writing code; do
 - Times are formatted on the server in the location's `timeZone` from `/points`. One exception: the radar timestamp changes in the browser after load, so it is formatted there with the same explicit `timeZone`, never the browser's zone.
 - Env is validated in `lib/env.ts` and read through `getEnv()`; `instrumentation.ts` calls it at startup, so a missing value stops the server. `NWS_USER_AGENT` and `NWS_API_KEY` are required and server-only. Real values live in `.env.local` and Vercel project env.
 - E2E upstream mocks are MSW handlers in `e2e/mocks/`, started inside the Next server by `instrumentation.ts` when `MOCK_UPSTREAM=1`. Unhandled requests fail (`onUnhandledFrame: 'error'`). MSW bypasses Next's `fetch` cache, so `fetch`-level caching cannot be asserted in E2E.
-- `app/probe` is a milestone 0 diagnostics page (cache stores, live NWS headers). It is served only on preview deployments, in development, and in E2E runs; delete it when milestone 3 lands the real page.
+- NWS data access is two layers: `fetch*(client, ...)` does the request and mapping and is what unit tests call; the exported `get*` wraps it in `'use cache: remote'`. Recorded upstream responses live in `e2e/mocks/fixtures/nws/`.
+- `app/probe` holds the diagnostics pages (milestone 0: cache stores, live NWS headers; milestone 2: `/probe/point`, the cached `getPoint`). They are served only on preview deployments, in development, and in E2E runs; delete them when milestone 3 lands the real page.
 
 ## Design
 
