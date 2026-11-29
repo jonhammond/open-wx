@@ -1,0 +1,110 @@
+{
+  "@context": [
+    "https://geojson.org/geojson-ld/geojson-context.jsonld",
+    {
+      "@version": "1.1",
+      "wx": "https://api.weather.gov/ontology#",
+      "s": "https://schema.org/",
+      "geo": "http://www.opengis.net/ont/geosparql#",
+      "unit": "http://codes.wmo.int/common/unit/",
+      "@vocab": "https://api.weather.gov/ontology#",
+      "geometry": {
+        "@id": "s:GeoCoordinates",
+        "@type": "geo:wktLiteral"
+      },
+      "city": "s:addressLocality",
+      "state": "s:addressRegion",
+      "distance": {
+        "@id": "s:Distance",
+        "@type": "s:QuantitativeValue"
+      },
+      "bearing": {
+        "@type": "s:QuantitativeValue"
+      },
+      "value": {
+        "@id": "s:value"
+      },
+      "unitCode": {
+        "@id": "s:unitCode",
+        "@type": "@id"
+      },
+      "forecastOffice": {
+        "@type": "@id"
+      },
+      "forecastGridData": {
+        "@type": "@id"
+      },
+      "publicZone": {
+        "@type": "@id"
+      },
+      "county": {
+        "@type": "@id"
+      }
+    }
+  ],
+  "id": "https://api.weather.gov/points/30,-75",
+  "type": "Feature",
+  "geometry": {
+    "type": "Point",
+    "coordinates": [
+      -75,
+      30
+    ]
+  },
+  "properties": {
+    "@id": "https://api.weather.gov/points/30,-75",
+    "@type": "wx:Point",
+    "cwa": "NH2",
+    "type": "marine",
+    "forecastOffice": "https://api.weather.gov/offices/NH2",
+    "gridId": null,
+    "gridX": null,
+    "gridY": null,
+    "forecast": null,
+    "forecastHourly": null,
+    "forecastGridData": null,
+    "observationStations": null,
+    "relativeLocation": {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -77.9808545,
+          33.8663429
+        ]
+      },
+      "properties": {
+        "city": "Bald Head Island",
+        "state": "NC",
+        "distance": {
+          "unitCode": "wmoUnit:m",
+          "value": 510749.0959794
+        },
+        "bearing": {
+          "unitCode": "wmoUnit:degree_(angle)",
+          "value": 146
+        }
+      }
+    },
+    "forecastZone": "https://api.weather.gov/zones/forecast/AMZ064",
+    "timeZone": "America/New_York",
+    "radarStation": null,
+    "astronomicalData": {
+      "sunrise": "2026-11-29T06:36:45-05:00",
+      "sunset": "2026-11-29T16:59:58-05:00",
+      "transit": "2026-11-29T11:48:21-05:00",
+      "civilTwilightBegin": "2026-11-29T06:10:55-05:00",
+      "civilTwilightEnd": "2026-11-29T17:25:47-05:00",
+      "nauticalTwilightBegin": "2026-11-29T05:41:28-05:00",
+      "nauticalTwilightEnd": "2026-11-29T17:55:15-05:00",
+      "astronomicalTwilightBegin": "2026-11-29T05:12:33-05:00",
+      "astronomicalTwilightEnd": "2026-11-29T18:24:09-05:00"
+    },
+    "nwr": {
+      "transmitter": null,
+      "sameCode": null,
+      "areaBroadcast": null,
+      "pointBroadcast": "https://api.weather.gov/points/30,-75/radio"
+    }
+  }
+}

@@ -11,12 +11,7 @@ import { cacheLife, unstable_cache } from "next/cache";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { getEnv } from "@/lib/env";
-
-// An allowlist, so the page stays hidden if a platform variable is missing.
-const enabled =
-  process.env.VERCEL_ENV === "preview" ||
-  process.env.NODE_ENV !== "production" ||
-  process.env.MOCK_UPSTREAM === "1";
+import { probeEnabled } from "./enabled";
 
 // Regenerated whenever the module loads, so it changes on a cold start.
 const instanceId = crypto.randomUUID().slice(0, 8);
@@ -111,7 +106,7 @@ async function Probe() {
 }
 
 export default function ProbePage() {
-  if (!enabled) notFound();
+  if (!probeEnabled) notFound();
   return (
     <main className="mx-auto w-full max-w-2xl p-6">
       <h1 className="mb-4 text-xl font-semibold">Milestone 0 probe</h1>
