@@ -39,13 +39,14 @@ Check Next 16.4 and MapLibre 6 APIs against current docs before writing code; do
 - Every upstream call goes through the client wrapper: User-Agent and `API-Key` headers, 8 s timeout, one retry on 5xx or timeout.
 - Upstream responses are parsed with Zod schemas before use.
 - Expected states (no match, outside coverage, no forecast, no radar) are returned as a discriminated union. Only unexpected failures throw.
-- Times are formatted on the server in the location's `timeZone` from `/points`.
+- Times are formatted on the server in the location's `timeZone` from `/points`. One exception: the radar timestamp changes in the browser after load, so it is formatted there with the same explicit `timeZone`, never the browser's zone.
 - Env is validated in `lib/env.ts`. `NWS_USER_AGENT` and `NWS_API_KEY` are required and server-only. Real values live in `.env.local` and Vercel project env.
 
 ## Design
 
 - Each panel is a `Suspense` boundary with a skeleton plus an error boundary with retry. One panel failing must not affect the others.
 - US customary units. Responsive layout. Dark mode.
+- Typeface: Avenir from the system font stack (`Avenir, "Avenir Next", "Segoe UI", system-ui, sans-serif`), with `"Avenir Next Condensed"` first for the large temperature. No webfont files, `next/font`, or font requests.
 - Accessibility: data-table alternative for the chart, alert severity not conveyed by color alone, text alternative for the radar.
 - Footer carries OpenStreetMap, OpenFreeMap / OpenMapTiles, and NOAA / NWS attribution and the "not an official NWS product" disclaimer.
 - Target: Lighthouse 95+ in all four categories on a `/?q=` result page.

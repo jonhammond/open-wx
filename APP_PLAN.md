@@ -17,9 +17,9 @@ Endpoints and versions below were probed live on 2026-11-29.
 | `/points` 301-redirects coordinates with more than 4 decimals. | Round to 4 decimals before calling. |
 | Forecast responses send `cache-control: max-age=3600`; NWS returns intermittent 5xx. | Cache server-side, retry once, isolate failures per panel. |
 | Unrestricted Nominatim search for a bare ZIP (`q=75001`, tested 2026-11-29) returned the US hit first of five (others: UY, FR, EE, PL). Ranking is not guaranteed. | Route ZIP-shaped input to a structured `postalcode=` query restricted to US and territory country codes. |
-| WMS `GetCapabilities` for `conus_bref_qcd` (checked 2026-11-29) lists time frames about 2 min apart; the default `TIME` is the newest frame. | Radar refreshes every 2 min with a cache-busting parameter and no explicit `TIME`. |
+| Per-layer WMS `GetCapabilities` for `conus_bref_qcd` (re-probed 2026-11-29) is 8 KB (2 KB gzipped), CORS `*`, `max-age=8`. Its `time` dimension lists the last 60 frames (about 2 h) at irregular spacing of roughly 2 min; the `default` attribute is the newest frame's capture time. A tile requested without `TIME` is the newest frame as a bare image, with no capture time the map can read. | The browser reads the newest frame time from `GetCapabilities`, requests tiles with that explicit `TIME`, and shows it as the radar timestamp. No cache-busting parameter, no server hop. |
 | Next.js replaces server-thrown error messages with a generic message and digest in production. | Expected states (no match, outside coverage, no forecast, no radar) are returned as values, never thrown. |
-| Vercel functions run in UTC; the viewer's browser has its own zone. | All times are formatted on the server in the location's `timeZone` from `/points`. |
+| Vercel functions run in UTC; the viewer's browser has its own zone. | All times are formatted on the server in the location's `timeZone` from `/points`. One exception: the radar timestamp changes in the browser after load, so it is formatted there with the same explicit `timeZone`. |
 
 ## 2. Decisions
 
@@ -32,14 +32,16 @@ All are my calls unless marked. Change any before the build starts.
 | Coverage | US + territories only | NWS limit; no second forecast provider |
 | Geocoder | Nominatim (OSM), server-side, cached | Keyless; handles city, ZIP, and street address in one endpoint |
 | Radar | MapLibre map + NOAA MRMS WMS layer; RIDGE loop GIF fallback | Official NOAA source, CORS-enabled, interactive |
+| Radar timestamp | Capture time of the frame on screen, read in the browser from WMS `GetCapabilities`; tiles pinned to that `TIME` | A "refreshed at" time would overstate freshness whenever MRMS lags. Pinning `TIME` keeps every tile on one frame and makes the label exact |
 | Basemap | OpenFreeMap vector style | Keyless, no usage cap |
 | Location state | Single `?q=` URL param | Shareable links, no client state |
 | Per-panel isolation | `Suspense` + client error boundary per panel | Simpler than parallel routes for one page |
 | Expected states | No match, outside coverage, no forecast, and no radar are returned as a discriminated union and rendered on the server; only unexpected failures throw | Production redacts thrown server error messages, so a client boundary cannot tell them apart |
-| Times | Formatted on the server in the location's `timeZone` | Server is UTC and the viewer may be elsewhere |
+| Times | Formatted on the server in the location's `timeZone`; the radar timestamp is formatted in the browser with the same explicit `timeZone` | Server is UTC and the viewer may be elsewhere. The radar frame changes after load, so the server cannot format it |
 | 3-day cards | A leading "Tonight" card is extra; three full days always follow | Evening loads would otherwise show about 2.5 days |
 | Cache store | Chosen in milestone 0; expected `'use cache: remote'` | The default store is expected to be per-instance memory, which would void the 30 d geocode cache on serverless |
 | Abuse control | `robots.ts` disallows `/?q=`; per-IP rate limit in MVP | Every unique query costs one Nominatim call and about six NWS calls under this app's User-Agent |
+| Typeface | Avenir (yours), from the system font stack with no webfont (mine) | Avenir ships with macOS and iOS. It is a commercial typeface, so serving it as a webfont needs a paid license. Other platforms get the fallback sans |
 | Units | US customary only in MVP | Toggle is a stretch item |
 | Hosting | Vercel Hobby, served at `https://open-wx.jonhammond.org` (yours) | $0, native Next.js 16 support, no adapter or storage to provision |
 | Package manager | npm | Already installed (11.19) |
@@ -81,14 +83,14 @@ All are my calls unless marked. Change any before the build starts.
   2. Current conditions (nearest station with a fresh observation; shows station name and observation time)
   3. 3-day forecast cards (high/low, icon, short text, precip chance, wind), plus a leading "Tonight" card when the first period is a night
   4. Hourly chart, next 72 h (temperature line, precip-probability bars)
-  5. Radar map centered on the location, auto-refreshing every 2 min
+  5. Radar map centered on the location, labeled with the capture time of the frame shown, advancing as NOAA publishes frames (about every 2 min)
 - States: empty (example location links), no geocode match, outside NWS coverage, no forecast for this point, no radar for this point, upstream error with retry
 - Footer: OpenStreetMap, OpenFreeMap / OpenMapTiles, and NOAA / NWS attribution; "not an official NWS product" disclaimer
 - `robots.ts` disallowing `/?q=`; per-IP rate limit; security headers
 - Responsive layout, dark mode, deployed to a live URL
 
 **Stretch**
-- Radar animation loop (frames from the WMS time dimension)
+- Radar animation loop (frames from the WMS time dimension; reuses the MVP `GetCapabilities` parser)
 - °F/°C toggle (`?units=`)
 - Recent locations in `localStorage`
 - Compare two locations side by side
@@ -129,7 +131,7 @@ MapLibre 6 and Next 16.4 APIs must be checked against current docs (context7) du
         ├─ <Panel> Current        /gridpoints/../stations -> /stations/{id}/observations/latest
         ├─ <Panel> Forecast3Day   /gridpoints/{wfo}/{x},{y}/forecast
         ├─ <Panel> HourlyChart    /gridpoints/{wfo}/{x},{y}/forecast/hourly
-        └─ <Panel> Radar          client map; tiles go browser -> NOAA directly
+        └─ <Panel> Radar          client map; tiles and frame-time lookup go browser -> NOAA directly
 ```
 
 `<Panel>` = `Suspense` (skeleton fallback) + error boundary (message and retry). Retry calls `router.refresh()` inside a transition and then resets the boundary, since a reset alone re-renders the same failed payload (confirm the current API in the Next 16.4 docs).
@@ -158,8 +160,9 @@ lib/
   nws/schemas.ts               Zod schemas
   nws/{points,forecast,observations,alerts}.ts
   forecast/group-days.ts       12 h periods -> 3 day cards
+  radar/frame-time.ts          newest frame time from WMS GetCapabilities XML (pure string parsing, no DOM)
   units.ts                     SI -> US conversion for observations
-  time.ts                      formatting in the location's timeZone
+  time.ts                      formatting in the location's timeZone (isomorphic; the radar label calls it in the browser)
 proxy.ts                       per-IP rate limit (unless a Vercel Firewall rule covers it)
 next.config.ts                 cacheComponents, security headers
 e2e/                           Playwright specs + MSW fixtures
@@ -175,13 +178,14 @@ e2e/                           Playwright specs + MSW fixtures
 | Forecast, hourly | 30 min | grid ID + x,y |
 | Latest observation | 5 min | station ID |
 | Alerts | 60 s | rounded lat,lon |
-| Radar tiles | browser cache, 120 s upstream | n/a |
+| Radar tiles | browser cache | frame `TIME` in the tile URL |
+| Radar frame time (`GetCapabilities`) | not cached by the app; the browser re-fetches every 60 s (upstream `max-age=8`) | n/a |
 
 Cache rules:
 
 - **Store:** the default `'use cache'` store is expected to be per-instance memory, which does not persist across serverless invocations. Milestone 0 confirms this against the Next 16.4 and Vercel docs and selects the store (expected: `'use cache: remote'`). The 30 d geocode cache is the main Nominatim-policy mitigation, so it must be persistent.
 - **No negative caching of failures:** only successful upstream responses are cached. A geocoder 429/5xx or timeout throws and is never stored as "no match". A genuine empty result is cached.
-- **Radar refresh:** each refresh changes the tile URL with a timestamp parameter, since MapLibre keeps tiles for an unchanged URL. `TIME` is omitted so the WMS serves the newest frame.
+- **Radar refresh:** the client fetches `GetCapabilities` every 60 s while the tab is visible, and once more when the tab becomes visible again. When the `time` dimension's `default` changes, the tile URL's `TIME` is set to the new value, which makes MapLibre load that frame. An unchanged frame causes no tile requests. If the lookup fails, the layer falls back to no `TIME` plus a timestamp parameter every 2 min, since MapLibre keeps tiles for an unchanged URL.
 
 **Config**
 
@@ -221,8 +225,10 @@ Commit `.env.example` only. Startup fails fast if `NWS_USER_AGENT` or `NWS_API_K
 - **3-day grouping:** walk the 12 h periods; each `isDaytime: true` period starts a new card and the following night period joins it. A leading night period ("Tonight", "Overnight") becomes an extra night-only card. Output is that card if present, then the first 3 day cards.
 - **Current conditions:** stations arrive nearest-first; use the first whose latest observation has a non-null temperature and a timestamp under 90 min old (try up to 3), else fall back to hourly period 0 and label it "forecast". Show the station name and observation time.
 - **Radar source:** inside the CONUS bounding box, use the WMS layer; otherwise render the RIDGE GIF for `radarStation`. If `radarStation` is null, show "no radar for this point".
+- **Radar timestamp (WMS only):** the label shows the capture time of the frame on screen, for example "Radar at 6:10 PM EST". The source is the `default` attribute of the `time` dimension in `GetCapabilities`, fetched from the tile host (already in `connect-src`, so no new CSP entry) with an 8 s timeout and no retry, since the next poll follows within 60 s. The value is formatted in the browser with `Intl.DateTimeFormat` and the `/points` `timeZone` passed as a prop. A newest frame more than 15 min old adds "delayed" to the label. If the lookup fails or the value does not parse, the label reads "Latest radar" with no time and the map still renders; this never reaches the error boundary. The RIDGE GIF fallback gets no app label, since the image prints its own frame time (confirm in milestone 5).
 - **Icons:** parse the condition code from the period `icon` URL; if the field is absent or the code is unrecognized, match keywords in `shortForecast`. Check at milestone 2 whether the spec marks `icon` deprecated; if so, make `shortForecast` the primary source.
-- **Time zones:** day labels, hourly axis ticks, alert onset and expiry, and observation time are formatted with `Intl.DateTimeFormat` in the `/points` `timeZone`. The chart receives pre-formatted labels, so the browser's zone is never used.
+- **Time zones:** day labels, hourly axis ticks, alert onset and expiry, and observation time are formatted with `Intl.DateTimeFormat` in the `/points` `timeZone`. The chart receives pre-formatted labels, so the browser's zone is never used. The radar timestamp is the one value formatted in the browser, and it passes the same `timeZone` explicitly.
+- **Typography:** `font-family: Avenir, "Avenir Next", "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif`, set in `globals.css`. The large current temperature puts `"Avenir Next Condensed"` and `"Arial Narrow"` ahead of that stack. No font files are shipped and no font host is contacted, so there is no `next/font` setup and no `font-src` CSP entry. Avenir maps weights 600 to 800 to its Heavy face; use 500 for medium emphasis and 600 or above for bold. Layout must hold in the fallback fonts, so check it once on a non-Apple device or with Avenir removed from the stack.
 - **Timeouts and retries:** every upstream fetch uses `AbortSignal.timeout(8000)`. One retry on 5xx or timeout only. 4xx is not retried, except NWS 401/403, which retries once without `API-Key` and logs a warning that omits the key value.
 - **State mapping:** returned as values: `/points` 404 -> outside coverage; geocoder empty -> no match; missing forecast URL (marine point) -> "no forecast for this point"; null `radarStation` outside CONUS -> no radar. Thrown: NWS 5xx or timeout after one retry, geocoder 429/5xx or timeout -> error boundary with retry.
 
@@ -235,7 +241,7 @@ Commit `.env.example` only. Startup fails fast if `NWS_USER_AGENT` or `NWS_API_K
 | 2 | `lib/nws` client (timeout, retry, keyless fallback), schemas, endpoint functions; recorded fixtures | Schemas parse live and fixture responses; client tests cover timeout, 5xx retry, and 401/403 fallback |
 | 3 | Page shell, search form, URL state, footer, `robots.ts`, rate limit, empty / no-match / out-of-coverage states | `/?q=` round-trips for every input type; excess requests from one IP are rejected |
 | 4 | Alerts, current conditions, 3-day, hourly panels with skeletons and error boundaries | Panels stream independently under throttling; times match the location's zone for a location outside the viewer's zone |
-| 5 | Radar map + GIF fallback + auto-refresh | Radar renders for a CONUS and a non-CONUS location |
+| 5 | Radar map + GIF fallback + frame-time lookup and refresh | Radar renders for a CONUS and a non-CONUS location; the label matches the `TIME` in the tile requests and advances when NOAA publishes a frame; with `GetCapabilities` blocked, the map still renders with the "Latest radar" label |
 | 6 | Responsive, dark mode, metadata, security headers, accessibility pass (data-table alternative for the chart, alert severity not conveyed by color alone, text alternative for the radar) | Lighthouse 95+ in all four categories on a `/?q=` result page; no CSP violations in the console |
 | 7 | E2E against MSW fixtures, README (screenshot, decisions and trade-offs, Lighthouse), deploy to Vercel, attach custom domain | `https://open-wx.jonhammond.org` serves the app over TLS; URL at top of README |
 
@@ -243,11 +249,12 @@ Estimate: 2 to 3 days for milestones 0-7.
 
 ## 9. Testing
 
-- **Unit (Vitest):** `parse.ts`, `group-days.ts` (day-start and night-start cases), `units.ts`, Zod schemas against fixtures, geocode ranking, `time.ts`, observation freshness selection, NWS client timeout / retry / keyless fallback.
+- **Unit (Vitest):** `parse.ts`, `group-days.ts` (day-start and night-start cases), `units.ts`, Zod schemas against fixtures, geocode ranking, `time.ts`, observation freshness selection, NWS client timeout / retry / keyless fallback, `frame-time.ts` against recorded `GetCapabilities` fixtures (valid, `time` dimension missing, malformed).
 - **E2E (Playwright):** upstream mocked with MSW on the server (`MOCK_UPSTREAM=1`), since server-side fetches are invisible to `page.route`. Specs: search by city, ZIP, coordinates; non-US query shows coverage state; one panel failing leaves the others rendered.
   - MSW runs inside the Next server process, so specs cannot swap handlers per test. Failure cases are fixture locations hard-wired to fail (for example, one coordinate whose forecast returns 500).
   - `'use cache'` holds mocked responses across specs, so each spec uses its own coordinates.
   - `onUnhandledRequest: 'error'`, so a run never reaches live NWS or Nominatim. The non-US spec uses a query with no US match.
+  - Radar requests start in the browser, so `GetCapabilities` and tile requests are mocked with `page.route`, not MSW. Specs: the label shows the fixture frame time in the location's zone and the tile requests carry that `TIME`; a failing `GetCapabilities` yields the "Latest radar" label with the map still rendered.
 - **Manual:** live run with `City, ST`, ZIP, address, `lat,lon`, a non-US city, an Alaska or Hawaii location; network throttled to confirm streaming.
 - **CI:** GitHub Actions running lint, typecheck, unit, E2E, build.
 
@@ -261,6 +268,7 @@ Estimate: 2 to 3 days for milestones 0-7.
 | Vercel Hobby quota exhausted (shared with the existing project) or terms change | Caching keeps usage far below quota at demo traffic; overage pauses rather than bills; Cloudflare Workers Paid ($5/month) is the fallback |
 | NWS intermittent 5xx and stale grids | One retry, per-panel error boundary, hourly fallback for current conditions |
 | MRMS WMS outage or URL change | RIDGE GIF fallback; IEM tiles as backup source |
+| `GetCapabilities` format changes, or MRMS stops publishing new frames | A parse failure degrades to the unpinned layer and a "Latest radar" label; a newest frame older than 15 min is labeled "delayed" |
 | MapLibre bundle weight vs Lighthouse target | Dynamic import, load map after the forecast panels |
 | `'use cache'` default store does not persist on serverless | Verified and store chosen in milestone 0; `'use cache: remote'` is the expected choice |
 | CSP breaks MapLibre or Next streaming | Ship as `Report-Only` first; enforce after a clean run |
