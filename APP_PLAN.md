@@ -154,7 +154,8 @@ components/
   panels/radar.tsx             server wrapper (WMS vs GIF) + radar-map.client.tsx
 lib/
   location/parse.ts            lat,lon detection, normalization, rounding
-  location/geocode.ts          Geocoder interface + Nominatim adapter
+  location/geocode.ts          Geocoder interface + Nominatim adapter + unstable_cache wrapper
+  location/resolve.ts          resolveLocation: parse, then geocode unless the input is lat,lon
   nws/client.ts                fetch wrapper: User-Agent + API key headers, Accept, 8 s timeout, one retry on 5xx/timeout, keyless retry on 401/403, typed errors
   env.ts                       Zod-validated server env; throws at startup if a required var is missing
   nws/schemas.ts               Zod schemas
@@ -218,9 +219,9 @@ Commit `.env.example` only. Startup fails fast if `NWS_USER_AGENT` or `NWS_API_K
 
 ## 7. Logic worth specifying
 
-- **Query parsing:** `^\s*-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?\s*$` with range checks means coordinates; everything else goes to the geocoder. Cap input at 200 chars.
+- **Query parsing:** `^\s*-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?\s*$` with range checks means coordinates; everything else goes to the geocoder, including an out-of-range pair. Input over 200 chars (after trimming) returns no-match without a geocoder call. Coordinates are rounded to 4 decimals, the precision `/points` accepts. Free text is NFKC-normalized, whitespace-collapsed, and lowercased, since it is the geocode cache key.
 - **ZIP input:** `^\d{5}(-\d{4})?$` uses Nominatim's structured `postalcode=` query with `countrycodes=us,pr,gu,vi,as,mp` instead of free-form search.
-- **Geocode ranking:** one unrestricted Nominatim call (`limit=5`), US and territory hits (`us`, `pr`, `gu`, `vi`, `as`, `mp`) sorted first. Top hit is used; the rest become "did you mean" links.
+- **Geocode ranking:** one unrestricted Nominatim call (`limit=5`), US and territory hits (`us`, `pr`, `gu`, `vi`, `as`, `mp`) sorted first, upstream order kept within each group. Hits repeating an earlier display name are dropped (Nominatim returns one place as node, way, and relation). `accept-language=en` keeps display names in English. Top hit is used; the rest become "did you mean" links.
 - **Place name:** geocoded queries use the geocoder's display name. `lat,lon` and geolocation input skip the geocoder, so the header uses `/points` `relativeLocation` (city, state).
 - **Geolocation:** round to 3 decimals (about 100 m) before writing `?q=`, since the value lands in the URL, browser history, and logs.
 - **3-day grouping:** walk the 12 h periods; each `isDaytime: true` period starts a new card and the following night period joins it. A leading night period ("Tonight", "Overnight") becomes an extra night-only card. Output is that card if present, then the first 3 day cards.
@@ -230,7 +231,7 @@ Commit `.env.example` only. Startup fails fast if `NWS_USER_AGENT` or `NWS_API_K
 - **Icons:** parse the condition code from the period `icon` URL; if the field is absent or the code is unrecognized, match keywords in `shortForecast`. Check at milestone 2 whether the spec marks `icon` deprecated; if so, make `shortForecast` the primary source.
 - **Time zones:** day labels, hourly axis ticks, alert onset and expiry, and observation time are formatted with `Intl.DateTimeFormat` in the `/points` `timeZone`. The chart receives pre-formatted labels, so the browser's zone is never used. The radar timestamp is the one value formatted in the browser, and it passes the same `timeZone` explicitly.
 - **Typography:** `font-family: Avenir, "Avenir Next", "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif`, set in `globals.css`. The large current temperature puts `"Avenir Next Condensed"` and `"Arial Narrow"` ahead of that stack. No font files are shipped and no font host is contacted, so there is no `next/font` setup and no `font-src` CSP entry. Avenir maps weights 600 to 800 to its Heavy face; use 500 for medium emphasis and 600 or above for bold. Layout must hold in the fallback fonts, so check it once on a non-Apple device or with Avenir removed from the stack.
-- **Timeouts and retries:** every upstream fetch uses `AbortSignal.timeout(8000)`. One retry on 5xx or timeout only. 4xx is not retried, except NWS 401/403, which retries once without `API-Key` and logs a warning that omits the key value.
+- **Timeouts and retries:** every upstream fetch uses `AbortSignal.timeout(8000)`. One retry on 5xx or timeout only; the geocoder waits 1 s before its retry (Nominatim's 1 req/s limit). 4xx is not retried, except NWS 401/403, which retries once without `API-Key` and logs a warning that omits the key value.
 - **State mapping:** returned as values: `/points` 404 -> outside coverage; geocoder empty -> no match; missing forecast URL (marine point) -> "no forecast for this point"; null `radarStation` outside CONUS -> no radar. Thrown: NWS 5xx or timeout after one retry, geocoder 429/5xx or timeout -> error boundary with retry.
 
 ## 8. Build sequence
