@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cardText, locationMetadata, ogImagePath, placeName } from "./share";
+import { cardText, comparisonMetadata, locationMetadata, ogImagePath, placeName } from "./share";
 
 describe("ogImagePath", () => {
   it("encodes the query", () => {
@@ -97,5 +97,31 @@ describe("cardText", () => {
   it("truncates with an ellipsis", () => {
     expect(cardText("abcdefghij", 8)).toBe("abcdefg\u2026");
     expect(cardText("abcdefgh", 8)).toBe("abcdefgh");
+  });
+});
+
+describe("comparisonMetadata", () => {
+  const meta = comparisonMetadata({
+    a: { title: "Denver", detail: "Colorado" },
+    b: { title: "Buffalo", detail: "New York, United States" },
+    q: "80202",
+    vs: "Buffalo, NY",
+    units: "us",
+  });
+
+  it("names both places", () => {
+    expect(meta.title).toBe("Denver, Colorado vs Buffalo, New York weather | open-wx");
+    expect(meta.description).toBe(
+      "Current conditions, active alerts, and a 3-day forecast for Denver, Colorado and Buffalo, New York, side by side.",
+    );
+  });
+  it("keeps vs in the URL and the card on the first place", () => {
+    expect(meta.openGraph).toMatchObject({
+      url: "/?q=80202&vs=Buffalo%2C%20NY",
+      images: [
+        { url: "/og?q=80202", alt: "Denver, Colorado weather on open-wx" },
+      ],
+    });
+    expect(meta.twitter).toMatchObject({ images: ["/og?q=80202"] });
   });
 });

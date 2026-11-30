@@ -13,6 +13,7 @@ Weather dashboard for any US location: live radar, current conditions, active al
 - Plays the last hour of radar as a loop on request, with a slider to pick a frame. Until then the map shows the newest frame only.
 - Names the place in the page title and in the link preview: a result URL pasted into a chat app shows a card with the location, drawn on request by `/og`.
 - Lists the last five locations you looked up on the start page. The list is kept in the browser's `localStorage`, never on the server, and a Clear button empties it.
+- Compares two locations: "Compare with" on a result adds a second place (`/?q=A&vs=B`), and the panels render in two columns with matching rows, stacked on a phone. The radar is left out of this view. A column that fails or finds no match leaves the other one standing.
 - Shows every time in the location's time zone, not the viewer's or the server's.
 - Covers the US and its territories, which is the extent of National Weather Service data. A query elsewhere gets an "outside coverage" state, not an error.
 
@@ -58,6 +59,8 @@ Caching is per data type, on the server, and only for successful responses:
 **Rate limiting at the firewall, not in code.** Each new query costs one Nominatim call and several NWS calls under this app's identity. A Vercel Firewall rule allows 20 `/?q=` and `/og?q=` requests per minute per IP, counted together. An in-process counter would be per function instance and easy to bypass. `robots.txt` also disallows `/?q=`.
 
 **A link preview that names the place and nothing else.** Chat apps keep a preview for days, so the card and the description carry no temperature. The card is drawn by `next/og` with its one bundled font. That library downloads a font from Google for any character the bundled one lacks, so the card's text is first cut down to the characters the font has, and the server contacts no host beyond the ones in the table above. `robots.txt` keeps crawlers off `/?q=`, so the per-location tags reach only apps that fetch a link on a user's behalf.
+
+**Compare is the same page rendered twice.** `/?q=A&vs=B` is still one shareable URL with no client state. Each column has its own `Suspense` and error boundary, like the panels inside it, so one place failing does not take the other down. The radar is left out: two maps would double the tile load on NOAA's shared server, and neither fits half a screen. CSS subgrid lines the rows up across the columns, so a location with three alerts does not push its forecast out of line with its neighbor's.
 
 **A content security policy without a nonce.** A nonce would force every page to render per request and rule out the prerendered shell. The policy lists the hosts the browser may contact instead, and the E2E suite fails any spec whose page logs a CSP violation.
 

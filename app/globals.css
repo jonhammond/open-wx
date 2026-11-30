@@ -153,6 +153,44 @@
     }
   }
 
+  /* Compare view: one column, two from 1040px. Subgrid rows (header, alerts,
+     Now, Next 3 days, Next 72 hours) line the columns up. */
+  .compare {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 48px;
+    margin-top: 12px;
+  }
+
+  .compare .dash {
+    display: contents;
+  }
+
+  /* Panels become rows of the column; the single view's 44px gap is a margin
+     here, because the column's row gap must stay 0 under the header. */
+  .compare .dash > * {
+    grid-area: auto;
+  }
+
+  .compare .dash > * + * {
+    margin-top: 44px;
+  }
+
+  @media (min-width: 1040px) {
+    .compare {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-rows: repeat(5, auto);
+      column-gap: 48px;
+      row-gap: 0;
+    }
+
+    .compare-col {
+      display: grid;
+      grid-template-rows: subgrid;
+      grid-row: span 5;
+    }
+  }
+
   /* The searched location on the radar map. MapLibre positions the element. */
   .radar-pin {
     width: 20px;
