@@ -1,3 +1,5 @@
+import type { Metadata } from "next";
+import { unstable_rethrow } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import {
@@ -22,11 +24,33 @@ import { Radar, RadarSkeleton } from "@/components/panels/radar";
 import { QueryBoundary } from "@/components/query-boundary";
 import { EmptyState, NoMatch, OutsideCoverage } from "@/components/states";
 import { placeHeading, shortenQuery } from "@/lib/location/display";
-import { resolveLocation } from "@/lib/location/resolve";
+import { firstQuery, resolveLocationOnce } from "@/lib/location/resolve";
+import { locationMetadata, sharePlace } from "@/lib/location/share";
 import { getPoint } from "@/lib/nws/points";
 import { parseUnits } from "@/lib/units";
 
 type SearchParams = PageProps<"/">["searchParams"];
+
+// Per-location title and share card. A failed lookup falls back to the
+// layout's metadata; the same error still reaches the boundary through
+// `Dashboard`, which shares this lookup.
+export async function generateMetadata({
+  searchParams,
+}: PageProps<"/">): Promise<Metadata> {
+  const { q, units } = await searchParams;
+  try {
+    const heading = await sharePlace(firstQuery(q));
+    if (heading === null) return {};
+    return locationMetadata({
+      heading,
+      q: firstQuery(q) ?? "",
+      units: parseUnits(units),
+    });
+  } catch (error) {
+    unstable_rethrow(error);
+    return {};
+  }
+}
 
 // The shell (header, search form, footer, skeleton) is static. Everything
 // that depends on `?q=` renders at request time inside the boundary.
@@ -51,7 +75,7 @@ export default function Home({ searchParams }: PageProps<"/">) {
 async function Dashboard({ searchParams }: { searchParams: SearchParams }) {
   const { q, units: unitsParam } = await searchParams;
   const units = parseUnits(unitsParam);
-  const location = await resolveLocation(q);
+  const location = await resolveLocationOnce(firstQuery(q));
   if (location.status === "empty") return <EmptyState units={units} />;
   if (location.status === "no-match") {
     return <NoMatch query={shortenQuery(q)} units={units} />;
@@ -77,7 +101,7 @@ async function Dashboard({ searchParams }: { searchParams: SearchParams }) {
         point={result.point}
         now={now}
         units={units}
-        q={(Array.isArray(q) ? q[0] : q) ?? ""}
+        q={firstQuery(q) ?? ""}
       />
       <Panel
         label="Active alerts"

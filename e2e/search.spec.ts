@@ -40,7 +40,7 @@ test.describe("?q= round-trips for each input type", () => {
     await search(page, "Buffalo, NY");
     await expect(heading(page)).toHaveText("Buffalo");
     expect(queryOf(page)).toBe("Buffalo, NY");
-    await expect(page.getByText("Erie County, New York")).toBeVisible();
+    await expect(page.getByRole("main").getByText("Erie County, New York")).toBeVisible();
     await expect(field(page)).toHaveValue("Buffalo, NY");
 
     // The URL alone restores the result and the field.
@@ -53,7 +53,7 @@ test.describe("?q= round-trips for each input type", () => {
     await search(page, "80202");
     await expect(heading(page)).toHaveText("80202");
     expect(queryOf(page)).toBe("80202");
-    await expect(page.getByText("Denver, Colorado")).toBeVisible();
+    await expect(page.getByRole("main").getByText("Denver, Colorado")).toBeVisible();
   });
 
   test("street address", async ({ page }) => {
@@ -68,7 +68,7 @@ test.describe("?q= round-trips for each input type", () => {
   }) => {
     await search(page, CENSUS_ADDRESS);
     await expect(heading(page)).toHaveText("350 5th Ave");
-    await expect(page.getByText("New York, NY, 10118")).toBeVisible();
+    await expect(page.getByRole("main").getByText("New York, NY, 10118")).toBeVisible();
     await expect(page.getByRole("contentinfo")).toContainText(
       "U.S. Census Bureau Geocoder",
     );
@@ -79,7 +79,7 @@ test.describe("?q= round-trips for each input type", () => {
   }) => {
     await search(page, STREET_ONLY_ADDRESS);
     await expect(heading(page)).toHaveText("20 W 34th St");
-    await expect(page.getByText("New York, NY, 10118")).toBeVisible();
+    await expect(page.getByRole("main").getByText("New York, NY, 10118")).toBeVisible();
   });
 
   test("coordinates", async ({ page }) => {
