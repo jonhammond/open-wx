@@ -4,7 +4,7 @@ import { RadarLoop } from "./radar-loop";
 import { RadarMap } from "./radar-map.client";
 
 /**
- * Picks the radar for a point: the interactive map inside the lower 48, the
+ * Picks the radar for a point: the interactive map inside an MRMS mosaic, the
  * NWS station loop elsewhere, or a note where NWS names no radar. Nothing is
  * fetched here; the browser gets tiles, frame times, and the loop from NOAA
  * directly.
@@ -42,6 +42,7 @@ export function Radar({
       lon={lon}
       timeZone={timeZone}
       place={place}
+      mosaic={source.mosaic}
       fallbackStation={source.fallbackStation}
     />
   );

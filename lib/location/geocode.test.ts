@@ -14,7 +14,11 @@ import {
   createNominatimGeocoder,
   GeocodeError,
   getGeocoder,
+  isStreetAddress,
+  withFallback,
   withGeocodeCache,
+  type Geocoder,
+  type GeocodeResult,
 } from "./geocode";
 
 const SEARCH_URL = "https://nominatim.openstreetmap.org/search";
@@ -61,6 +65,7 @@ const geocoder = createNominatimGeocoder({
   userAgent: USER_AGENT,
   timeoutMs: 50,
   retryDelayMs: 0,
+  spacingMs: 0,
 });
 
 const text = (value: string) => ({ kind: "text", value }) as const;
@@ -219,6 +224,108 @@ describe("Nominatim geocoder", () => {
       expect(result).toHaveProperty("alternatives.length", 1);
     });
 
+    describe("house number", () => {
+      const named = (display_name: string, address: Record<string, string>) => ({
+        lat: "40.7622",
+        lon: "-73.9682",
+        display_name,
+        address: { country_code: "us", ...address },
+      });
+      const nameOf = async (hitBody: unknown) => {
+        nominatim(json([hitBody]));
+        const result = await geocoder.geocode(text("731 lexington ave"));
+        return result.status === "ok" ? result.place.name : null;
+      };
+
+      it("joins a leading house number to its street", async () => {
+        expect(
+          await nameOf(
+            named("731, Lexington Avenue, Manhattan, New York, 10022", {
+              house_number: "731",
+            }),
+          ),
+        ).toBe("731 Lexington Avenue, Manhattan, New York, 10022");
+      });
+
+      it("joins a house number that follows a place name", async () => {
+        expect(
+          await nameOf(
+            named("White House, 1600, Pennsylvania Avenue Northwest, Washington", {
+              house_number: "1600",
+            }),
+          ),
+        ).toBe("White House, 1600 Pennsylvania Avenue Northwest, Washington");
+      });
+
+      it("leaves a name alone when the hit has no house number", async () => {
+        expect(
+          await nameOf(named("80202, Denver, Colorado, United States", {})),
+        ).toBe("80202, Denver, Colorado, United States");
+      });
+
+      it("leaves a name alone when the house number is not one of its parts", async () => {
+        expect(
+          await nameOf(
+            named("Lexington Avenue, Manhattan, New York", {
+              house_number: "731",
+            }),
+          ),
+        ).toBe("Lexington Avenue, Manhattan, New York");
+      });
+
+      it("joins the house number in alternatives too", async () => {
+        nominatim(
+          json([
+            buffalo,
+            named("12, Main Street, Buffalo, Wyoming", { house_number: "12" }),
+          ]),
+        );
+        const result = await geocoder.geocode(text("buffalo"));
+        expect(result.status === "ok" && result.alternatives[0].name).toBe(
+          "12 Main Street, Buffalo, Wyoming",
+        );
+      });
+    });
+
+    describe("approximate", () => {
+      const street = (address: Record<string, string>) => ({
+        lat: "39.8849",
+        lon: "-104.9629",
+        display_name: "East 104th Avenue, Thornton, Colorado, United States",
+        address,
+      });
+      const houseQuery = text("2150 e 104th ave, thornton, co");
+
+      it("marks a street address answered without a house number", async () => {
+        nominatim(json([street({ country_code: "us" })]));
+        expect(await geocoder.geocode(houseQuery)).toMatchObject({
+          status: "ok",
+          approximate: true,
+        });
+      });
+
+      it("does not mark a hit that has the house number", async () => {
+        nominatim(json([street({ country_code: "us", house_number: "2150" })]));
+        expect(await geocoder.geocode(houseQuery)).not.toHaveProperty(
+          "approximate",
+        );
+      });
+
+      it("does not mark a hit outside coverage", async () => {
+        nominatim(json([street({ country_code: "gb" })]));
+        expect(await geocoder.geocode(houseQuery)).not.toHaveProperty(
+          "approximate",
+        );
+      });
+
+      it("does not mark a query without a house number", async () => {
+        nominatim(json([street({ country_code: "us" })]));
+        expect(
+          await geocoder.geocode(text("e 104th ave, thornton, co")),
+        ).not.toHaveProperty("approximate");
+      });
+    });
+
     it("returns no-match for an empty result", async () => {
       nominatim(json([]));
 
@@ -278,6 +385,7 @@ describe("Nominatim geocoder", () => {
       const spaced = createNominatimGeocoder({
         userAgent: USER_AGENT,
         retryDelayMs: 60,
+        spacingMs: 0,
       });
       const times: number[] = [];
       nominatim(
@@ -486,5 +594,227 @@ describe("getGeocoder", () => {
     );
     expect(requests[0].headers.has("api-key")).toBe(false);
     expect(store.size).toBe(1);
+  });
+});
+
+describe("isStreetAddress", () => {
+  it.each([
+    ["1600 pennsylvania ave nw, washington, dc", true],
+    ["12 main", true],
+    ["buffalo, ny", false],
+    ["1600", false],
+    ["221b baker st", false],
+  ])("%s -> %s", (value, expected) => {
+    expect(isStreetAddress(text(value))).toBe(expected);
+  });
+
+  it("rejects ZIP queries", () => {
+    expect(isStreetAddress(zip("80202"))).toBe(false);
+  });
+});
+
+describe("withFallback", () => {
+  const ok: GeocodeResult = {
+    status: "ok",
+    place: { lat: 1, lon: 2, name: "Found" },
+    alternatives: [],
+  };
+  const miss: GeocodeResult = { status: "no-match" };
+  const stub = (outcome: GeocodeResult | Error) => {
+    const geocode = vi.fn(async () => {
+      if (outcome instanceof Error) throw outcome;
+      return outcome;
+    });
+    return { geocode } satisfies Geocoder;
+  };
+  const always = () => true;
+  const query = text("1 main st");
+
+  it("returns the primary result without asking the fallback", async () => {
+    const fallback = stub(ok);
+    expect(
+      await withFallback(stub(miss), fallback, () => false).geocode(query),
+    ).toEqual(miss);
+    const primary = stub(ok);
+    expect(await withFallback(primary, fallback, always).geocode(query)).toBe(
+      ok,
+    );
+    expect(fallback.geocode).not.toHaveBeenCalled();
+  });
+
+  it("asks the fallback when the primary has no match", async () => {
+    expect(
+      await withFallback(stub(miss), stub(ok), always).geocode(query),
+    ).toBe(ok);
+  });
+
+  it("returns the fallback's no-match when the primary confirmed a miss", async () => {
+    expect(
+      await withFallback(stub(miss), stub(miss), always).geocode(query),
+    ).toBe(miss);
+  });
+
+  it("asks the fallback when the primary throws, only if eligible", async () => {
+    const failure = new GeocodeError("primary down");
+    expect(
+      await withFallback(stub(failure), stub(ok), always).geocode(query),
+    ).toBe(ok);
+    const fallback = stub(ok);
+    await expect(
+      withFallback(stub(failure), fallback, () => false).geocode(query),
+    ).rejects.toBe(failure);
+    expect(fallback.geocode).not.toHaveBeenCalled();
+  });
+
+  it("rethrows the primary error when the fallback finds nothing or throws", async () => {
+    const failure = new GeocodeError("primary down");
+    await expect(
+      withFallback(stub(failure), stub(miss), always).geocode(query),
+    ).rejects.toBe(failure);
+    await expect(
+      withFallback(
+        stub(failure),
+        stub(new GeocodeError("fallback down")),
+        always,
+      ).geocode(query),
+    ).rejects.toBe(failure);
+  });
+
+  describe("an approximate primary result", () => {
+    const rough: GeocodeResult = { ...ok, approximate: true };
+    const precise: GeocodeResult = {
+      status: "ok",
+      place: { lat: 3, lon: 4, name: "Precise" },
+      alternatives: [],
+    };
+
+    it("is replaced by the fallback's match", async () => {
+      expect(
+        await withFallback(stub(rough), stub(precise), always).geocode(query),
+      ).toBe(precise);
+    });
+
+    it("is kept when the fallback finds nothing or throws", async () => {
+      expect(
+        await withFallback(stub(rough), stub(miss), always).geocode(query),
+      ).toBe(rough);
+      expect(
+        await withFallback(
+          stub(rough),
+          stub(new GeocodeError("fallback down")),
+          always,
+        ).geocode(query),
+      ).toBe(rough);
+    });
+
+    it("is returned without asking the fallback for an ineligible query", async () => {
+      const fallback = stub(precise);
+      expect(
+        await withFallback(stub(rough), fallback, () => false).geocode(query),
+      ).toBe(rough);
+      expect(fallback.geocode).not.toHaveBeenCalled();
+    });
+  });
+
+  it("rethrows the fallback error when the primary returned no-match", async () => {
+    const failure = new GeocodeError("fallback down");
+    await expect(
+      withFallback(stub(miss), stub(failure), always).geocode(query),
+    ).rejects.toBe(failure);
+  });
+
+  describe("with the cache", () => {
+    useIncrementalCacheStore();
+
+    it("does not store an unconfirmed miss in the cache", async () => {
+      const primary = stub(miss);
+      const fallback = vi
+        .fn<Geocoder["geocode"]>()
+        .mockRejectedValueOnce(new GeocodeError("fallback down"))
+        .mockResolvedValueOnce(ok);
+      const cached = withGeocodeCache(
+        withFallback(primary, { geocode: fallback }, always),
+      );
+      await expect(cached.geocode(query)).rejects.toThrow("fallback down");
+      expect(await cached.geocode(query)).toEqual(ok);
+    });
+  });
+});
+
+describe("Nominatim request queue", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const queued = () =>
+    createNominatimGeocoder({ userAgent: USER_AGENT, retryDelayMs: 0 });
+
+  it("starts requests at least 1000 ms apart, one at a time", async () => {
+    const requests = nominatim(json([buffalo]));
+    const g = queued();
+    const all = Promise.all([
+      g.geocode(text("a")),
+      g.geocode(text("b")),
+      g.geocode(text("c")),
+    ]);
+    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    await vi.advanceTimersByTimeAsync(999);
+    expect(requests).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await vi.waitFor(() => expect(requests).toHaveLength(2));
+    await vi.advanceTimersByTimeAsync(999);
+    expect(requests).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1);
+    await all;
+    expect(requests).toHaveLength(3);
+  });
+
+  it("adds no delay to an idle instance", async () => {
+    nominatim(json([buffalo]));
+    const g = queued();
+    const first = g.geocode(text("a"));
+    await vi.advanceTimersByTimeAsync(0);
+    await first;
+    await vi.advanceTimersByTimeAsync(5000);
+    const t = Date.now();
+    const second = g.geocode(text("b"));
+    await vi.advanceTimersByTimeAsync(0);
+    await second;
+    expect(Date.now() - t).toBe(0);
+  });
+
+  it("spaces a retry from the other requests in the queue", async () => {
+    const requests = nominatim(
+      json({}, 503),
+      json([buffalo]),
+      json([buffalo]),
+    );
+    const g = queued();
+    const all = Promise.all([g.geocode(text("a")), g.geocode(text("b"))]);
+    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    await vi.advanceTimersByTimeAsync(999);
+    expect(requests).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await vi.waitFor(() => expect(requests).toHaveLength(2));
+    await vi.advanceTimersByTimeAsync(999);
+    expect(requests).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1);
+    await all;
+    expect(requests).toHaveLength(3);
+  });
+
+  it("is not blocked by a rejected request", async () => {
+    const requests = nominatim(json({}, 400), json([buffalo]));
+    const g = queued();
+    const first = g.geocode(text("a"));
+    const failed = expect(first).rejects.toThrow(GeocodeError);
+    const second = g.geocode(text("b"));
+    await vi.advanceTimersByTimeAsync(1500);
+    await failed;
+    expect((await second).status).toBe("ok");
+    expect(requests).toHaveLength(2);
   });
 });

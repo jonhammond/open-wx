@@ -15,8 +15,11 @@ export function Footer() {
         </a>
         . Place search by <a href="https://nominatim.org/">Nominatim</a>, ©{" "}
         <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>{" "}
-        contributors. Basemap by{" "}
-        <a href="https://openfreemap.org/">OpenFreeMap</a>, ©{" "}
+        contributors. Street addresses also by the{" "}
+        <a href="https://geocoding.geo.census.gov/">
+          U.S. Census Bureau Geocoder
+        </a>
+        . Basemap by <a href="https://openfreemap.org/">OpenFreeMap</a>, ©{" "}
         <a href="https://openmaptiles.org/">OpenMapTiles</a>.
       </p>
     </footer>

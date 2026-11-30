@@ -2,17 +2,35 @@ import type { Frame } from "./frame-time";
 
 // NOAA MRMS base reflectivity, quality controlled, 1 km. The browser calls
 // this host directly: CORS `*`, tiles `max-age=120`, capabilities `max-age=8`.
-const WMS = "https://opengeo.ncep.noaa.gov/geoserver/conus/conus_bref_qcd/ows";
-const LAYER = "conus_bref_qcd";
+const HOST = "https://opengeo.ncep.noaa.gov/geoserver";
+
+export type Mosaic = {
+  id: string;
+  /** `west,south,east,north`: the layer's `EX_GeographicBoundingBox`. */
+  bounds: [number, number, number, number];
+};
+
+/** In match order: CONUS comes first, so it wins where boxes overlap. */
+export const MOSAICS: readonly Mosaic[] = [
+  { id: "conus", bounds: [-130, 20, -60, 55] },
+  { id: "alaska", bounds: [-176, 50, -126, 72] },
+  { id: "hawaii", bounds: [-164, 15, -151, 26] },
+  { id: "carib", bounds: [-90, 10, -60, 25] },
+  { id: "guam", bounds: [140, 9, 150, 18] },
+];
+
+export function mosaicFor(lat: number, lon: number): Mosaic | undefined {
+  return MOSAICS.find(({ bounds: [west, south, east, north] }) =>
+    lat >= south && lat <= north && lon >= west && lon <= east,
+  );
+}
+
+const wms = ({ id }: Mosaic) => `${HOST}/${id}/${id}_bref_qcd/ows`;
 
 /** The single-layer document: 8 KB, and its `time` dimension names the newest frame. */
-export const CAPABILITIES_URL = `${WMS}?service=WMS&version=1.3.0&request=GetCapabilities`;
-
-/**
- * The layer's extent, from its `EX_GeographicBoundingBox`: the lower 48 with
- * a margin. Alaska, Hawaii, and the territories fall outside it.
- */
-export const CONUS = { west: -130, south: 20, east: -60, north: 55 };
+export function capabilitiesUrl(mosaic: Mosaic): string {
+  return `${wms(mosaic)}?service=WMS&version=1.3.0&request=GetCapabilities`;
+}
 
 /**
  * A MapLibre raster tile URL. A pinned frame carries its `TIME`, which keeps
@@ -20,9 +38,9 @@ export const CONUS = { west: -130, south: 20, east: -60, north: 55 };
  * carries a value that changes every 2 minutes instead, since MapLibre keeps
  * the tiles it has for an unchanged URL.
  */
-export function tileUrl(frame: Frame): string {
+export function tileUrl(mosaic: Mosaic, frame: Frame): string {
   const base =
-    `${WMS}?service=WMS&version=1.1.1&request=GetMap&layers=${LAYER}&styles=` +
+    `${wms(mosaic)}?service=WMS&version=1.1.1&request=GetMap&layers=${mosaic.id}_bref_qcd&styles=` +
     "&format=image%2Fpng&transparent=true&srs=EPSG%3A3857&width=256&height=256" +
     "&bbox={bbox-epsg-3857}";
   return frame.pinned
@@ -37,7 +55,7 @@ export function loopUrl(station: string): string {
 
 export type RadarSource =
   /** The interactive map; `fallbackStation` is drawn if the map cannot be. */
-  | { kind: "map"; fallbackStation: string | null }
+  | { kind: "map"; mosaic: Mosaic; fallbackStation: string | null }
   | { kind: "loop"; station: string }
   | { kind: "none" };
 
@@ -47,12 +65,8 @@ export function radarSource(
   lon: number,
   radarStation: string | null,
 ): RadarSource {
-  const inConus =
-    lat >= CONUS.south &&
-    lat <= CONUS.north &&
-    lon >= CONUS.west &&
-    lon <= CONUS.east;
-  if (inConus) return { kind: "map", fallbackStation: radarStation };
+  const mosaic = mosaicFor(lat, lon);
+  if (mosaic) return { kind: "map", mosaic, fallbackStation: radarStation };
   if (radarStation) return { kind: "loop", station: radarStation };
   return { kind: "none" };
 }
