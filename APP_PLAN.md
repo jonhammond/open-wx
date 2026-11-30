@@ -136,6 +136,8 @@ MapLibre 6 and Next 16.4 APIs must be checked against current docs (context7) du
 
 `<Panel>` = `Suspense` (skeleton fallback) + error boundary (message and retry). The boundary comes from `catchError` (`next/error`, stable since 16.3) and the button calls its `retry()`, which re-fetches the children; `reset()` alone re-renders the same failed payload. Boundaries that depend on `?q=` are keyed by the query (`components/query-boundary.tsx`): the built-in boundary resets on a pathname change only, and an unkeyed `Suspense` keeps the previous result on screen during a client navigation.
 
+A server component that reads the clock (the header's zone abbreviation, observation freshness) calls `await connection()` first. With `partialPrefetching`, Next runs a prerender pass in which `searchParams` and cached data resolve, and `Date.now()` reached in that pass is an error (found in milestone 4).
+
 `resolveLocation` and `getPoint` return a discriminated union (`ok` / `no-match` / `outside-coverage`) and `Dashboard` renders the matching state. Panels do the same for `no-forecast` and `no-radar`. Only unexpected upstream failures throw into the error boundary.
 
 **Files**
@@ -146,7 +148,8 @@ app/
   page.tsx, globals.css, not-found.tsx, error.tsx, global-error.tsx, robots.ts
 components/
   search-form.tsx              client; GET form to /?q=, geolocation button
-  panel.tsx                    Suspense + error boundary wrapper (milestone 4)
+  panel.tsx                    Suspense + per-panel error boundary wrapper, skeleton frame
+  condition-icon.tsx           lucide icon for a condition kind, day or night
   error-boundary.tsx           client; catchError boundary + the message with its retry button
   query-boundary.tsx           client; Suspense + error boundary keyed by ?q=
   states.tsx                   empty, no-match, outside-coverage, example links
@@ -168,6 +171,10 @@ lib/
   nws/lifetime.ts              cacheLife profile for a lifetime in seconds
   nws/{points,forecast,observations,alerts}.ts
   forecast/group-days.ts       12 h periods -> 3 day cards
+  forecast/hourly.ts           hourly periods -> chart points with labels in the location's zone; summary sentence
+  forecast/icon.ts             condition kind from `shortForecast` wording, icon code as fallback
+  conditions/current.ts        observation freshness, station selection, feels-like
+  alerts/display.ts            alert tone, kind, order, end time, paragraphs
   radar/frame-time.ts          newest frame time from WMS GetCapabilities XML (pure string parsing, no DOM)
   units.ts                     SI -> US conversion for observations
   time.ts                      formatting in the location's timeZone (isomorphic; the radar label calls it in the browser)
@@ -262,7 +269,8 @@ Estimate: 2 to 3 days for milestones 0-7.
 
 - **Unit (Vitest):** `parse.ts`, `group-days.ts` (day-start and night-start cases), `units.ts`, Zod schemas against fixtures, geocode ranking, `time.ts`, observation freshness selection, NWS client timeout / retry / keyless fallback, `frame-time.ts` against recorded `GetCapabilities` fixtures (valid, `time` dimension missing, malformed).
 - **E2E (Playwright):** upstream mocked with MSW on the server (`MOCK_UPSTREAM=1`), since server-side fetches are invisible to `page.route`. Specs: search by city, ZIP, coordinates; non-US query shows coverage state; one panel failing leaves the others rendered.
-  - MSW runs inside the Next server process, so specs cannot swap handlers per test. Failure cases are fixture locations hard-wired to fail (for example, one coordinate whose forecast returns 500).
+  - MSW runs inside the Next server process, so specs cannot swap handlers per test. Failure cases are fixture locations hard-wired to fail (for example, one coordinate whose forecast returns 500). A latitude picks the scenario (`e2e/mocks/handlers.ts`): active alerts, marine point, Honolulu zone, hourly forecast failing twice, hourly forecast delayed 3 s, stale stations. Each coordinate pair in a scenario gets its own grid cell, so a retried spec uses a new longitude for a cold cache.
+  - The recorded observation is re-stamped to 10 minutes old on each mocked request, since the panel only shows a reading under 90 minutes old. Forecast fixtures keep their recorded times, so specs assert exact labels per zone.
   - `'use cache'` holds mocked responses across specs, so each spec uses its own coordinates.
   - MSW replaces global `fetch` above the layer where Next applies its `fetch` cache, so mocked responses are never `fetch`-cached (found in milestone 0). Function-level caches (`'use cache'`, `unstable_cache`) are unaffected, so the geocoder cache is active in E2E runs; only `fetch`-level caching cannot be asserted there.
   - `onUnhandledFrame: 'error'` (the MSW 3 name for `onUnhandledRequest`), so a run never reaches live NWS or Nominatim. The non-US spec uses a query with no US match.
