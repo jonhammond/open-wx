@@ -2,6 +2,7 @@ import { PanelNote, PanelSkeleton } from "@/components/panel";
 import { summarizeHourly, toHourPoints } from "@/lib/forecast/hourly";
 import { getHourlyForecast } from "@/lib/nws/forecast";
 import type { Grid } from "@/lib/nws/points";
+import type { Units } from "@/lib/units";
 import { HourlyChartClient } from "./hourly-chart.client";
 
 /**
@@ -11,12 +12,14 @@ import { HourlyChartClient } from "./hourly-chart.client";
 export async function HourlyChart({
   grid,
   timeZone,
+  units,
 }: {
   grid: Grid;
   timeZone: string;
+  units: Units;
 }) {
   const { periods } = await getHourlyForecast(grid);
-  const points = toHourPoints(periods, timeZone);
+  const points = toHourPoints(periods, timeZone, units);
   if (points.length === 0) {
     return (
       <PanelNote>The hourly forecast is not available for this location.</PanelNote>
@@ -46,7 +49,7 @@ export async function HourlyChart({
           </span>
         </p>
       </div>
-      <HourlyChartClient points={points} />
+      <HourlyChartClient points={points} units={units} />
       <details className="mt-3">
         <summary className="w-fit cursor-pointer text-accent underline underline-offset-[0.18em]">
           Show the hourly data as a table

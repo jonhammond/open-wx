@@ -5,7 +5,7 @@ import { conditionKind } from "@/lib/forecast/icon";
 import { getForecast } from "@/lib/nws/forecast";
 import type { Grid } from "@/lib/nws/points";
 import { timeParts } from "@/lib/time";
-import { fahrenheit, percent, windText } from "@/lib/units";
+import { percent, unitSystem, windText, type Units } from "@/lib/units";
 
 type Row = {
   card: DayCard;
@@ -16,21 +16,24 @@ type Row = {
 const whole = (value: number | null) =>
   value === null ? null : Math.round(value);
 
-/** The narrowest span the bars are drawn against, in °F. */
+/** The narrowest span the bars are drawn against, in degrees Fahrenheit (scaled for Celsius). */
 const MIN_SPAN = 20;
 
 export async function Forecast3Day({
   grid,
   timeZone,
+  units,
 }: {
   grid: Grid;
   timeZone: string;
+  units: Units;
 }) {
+  const system = unitSystem(units);
   const { periods } = await getForecast(grid);
   const rows: Row[] = groupDays(periods).map((card) => ({
     card,
-    high: whole(fahrenheit(card.day?.temperature)),
-    low: whole(fahrenheit(card.night?.temperature)),
+    high: whole(system.temperature(card.day?.temperature)),
+    low: whole(system.temperature(card.night?.temperature)),
   }));
   if (rows.length === 0) {
     return <PanelNote>The forecast is not available for this location.</PanelNote>;
@@ -41,7 +44,10 @@ export async function Forecast3Day({
     .flatMap(({ high, low }) => [high, low])
     .filter((value) => value !== null);
   const min = Math.min(...temps);
-  const span = Math.max(Math.max(...temps) - min, MIN_SPAN);
+  const span = Math.max(
+    Math.max(...temps) - min,
+    units === "si" ? MIN_SPAN / 1.8 : MIN_SPAN,
+  );
 
   return (
     <ol>
@@ -50,7 +56,7 @@ export async function Forecast3Day({
         const lead = (card.day ?? card.night)!;
         const date = timeParts(lead.startTime, timeZone);
         const chance = percent(lead.probabilityOfPrecipitation);
-        const wind = windText(lead.windDirection, lead.windSpeed);
+        const wind = windText(lead.windDirection, lead.windSpeed, units);
         const from = low ?? high;
         const to = high ?? low;
         return (

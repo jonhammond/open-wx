@@ -55,7 +55,7 @@ Caching is per data type, on the server, and only for successful responses:
 
 **System fonts only.** The design uses Avenir, which ships with macOS and iOS and would need a paid license to serve as a webfont. Other platforms get the fallback sans, and the page makes no font requests.
 
-**Not built:** accounts, saved locations, autocomplete (Nominatim's policy forbids it), a metric units toggle, and push notifications.
+**Not built:** accounts, saved locations, autocomplete (Nominatim's policy forbids it), and push notifications.
 
 ## Lighthouse
 

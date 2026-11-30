@@ -24,6 +24,7 @@ import { EmptyState, NoMatch, OutsideCoverage } from "@/components/states";
 import { placeHeading, shortenQuery } from "@/lib/location/display";
 import { resolveLocation } from "@/lib/location/resolve";
 import { getPoint } from "@/lib/nws/points";
+import { parseUnits } from "@/lib/units";
 
 type SearchParams = PageProps<"/">["searchParams"];
 
@@ -48,16 +49,17 @@ export default function Home({ searchParams }: PageProps<"/">) {
 // Expected outcomes are values and each renders its own state. A geocoder or
 // NWS failure throws into the boundary above.
 async function Dashboard({ searchParams }: { searchParams: SearchParams }) {
-  const { q } = await searchParams;
+  const { q, units: unitsParam } = await searchParams;
+  const units = parseUnits(unitsParam);
   const location = await resolveLocation(q);
-  if (location.status === "empty") return <EmptyState />;
+  if (location.status === "empty") return <EmptyState units={units} />;
   if (location.status === "no-match") {
-    return <NoMatch query={shortenQuery(q)} />;
+    return <NoMatch query={shortenQuery(q)} units={units} />;
   }
 
   const result = await getPoint(location.lat, location.lon);
   if (result.status === "outside-coverage") {
-    return <OutsideCoverage heading={placeHeading(location, null)} />;
+    return <OutsideCoverage heading={placeHeading(location, null)} units={units} />;
   }
 
   // Each panel fetches its own data and streams when that data arrives, so a
@@ -70,7 +72,13 @@ async function Dashboard({ searchParams }: { searchParams: SearchParams }) {
   const now = Date.now();
   return (
     <>
-      <LocationHeader location={location} point={result.point} now={now} />
+      <LocationHeader
+        location={location}
+        point={result.point}
+        now={now}
+        units={units}
+        q={(Array.isArray(q) ? q[0] : q) ?? ""}
+      />
       <Panel
         label="Active alerts"
         className="mb-10"
@@ -99,7 +107,7 @@ async function Dashboard({ searchParams }: { searchParams: SearchParams }) {
             errorTitle="Current conditions didn't load"
             skeleton={<CurrentConditionsSkeleton />}
           >
-            <CurrentConditions grid={grid} timeZone={timeZone} />
+            <CurrentConditions grid={grid} timeZone={timeZone} units={units} />
           </Panel>
           <Panel
             id="days"
@@ -108,7 +116,7 @@ async function Dashboard({ searchParams }: { searchParams: SearchParams }) {
             errorTitle="The 3-day forecast didn't load"
             skeleton={<Forecast3DaySkeleton />}
           >
-            <Forecast3Day grid={grid} timeZone={timeZone} />
+            <Forecast3Day grid={grid} timeZone={timeZone} units={units} />
           </Panel>
           <Panel
             id="radar"
@@ -132,7 +140,7 @@ async function Dashboard({ searchParams }: { searchParams: SearchParams }) {
             errorTitle="The hourly forecast didn't load"
             skeleton={<HourlyChartSkeleton />}
           >
-            <HourlyChart grid={grid} timeZone={timeZone} />
+            <HourlyChart grid={grid} timeZone={timeZone} units={units} />
           </Panel>
         </div>
       )}

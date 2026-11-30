@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { queryHref, type PlaceHeading } from "@/lib/location/display";
+import { locationHref, type PlaceHeading } from "@/lib/location/display";
+import type { Units } from "@/lib/units";
 
 const EXAMPLES = [
   ["City", "Buffalo, NY"],
@@ -10,7 +11,15 @@ const EXAMPLES = [
   ["Territory", "San Juan, PR"],
 ] as const;
 
-function State({ title, children }: { title: string; children: ReactNode }) {
+function State({
+  title,
+  units,
+  children,
+}: {
+  title: string;
+  units: Units;
+  children: ReactNode;
+}) {
   return (
     <>
       <section className="max-w-[46rem] border-t border-line pt-10 pb-2">
@@ -33,7 +42,7 @@ function State({ title, children }: { title: string; children: ReactNode }) {
             >
               <span className="text-muted">{kind}</span>
               {/* No prefetch: each of these costs upstream calls when loaded. */}
-              <Link href={queryHref(query)} prefetch={false}>
+              <Link href={locationHref({ q: query, units })} prefetch={false}>
                 {query}
               </Link>
             </li>
@@ -44,9 +53,12 @@ function State({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-export function EmptyState() {
+export function EmptyState({ units }: { units: Units }) {
   return (
-    <State title="Radar, alerts, and a 3-day forecast for any US location">
+    <State
+      title="Radar, alerts, and a 3-day forecast for any US location"
+      units={units}
+    >
       <p>
         Search by city, ZIP code, street address, or coordinates, or use your
         current location.
@@ -55,9 +67,15 @@ export function EmptyState() {
   );
 }
 
-export function NoMatch({ query }: { query: string }) {
+export function NoMatch({
+  query,
+  units,
+}: {
+  query: string;
+  units: Units;
+}) {
   return (
-    <State title={`No place matches “${query}”`}>
+    <State title={`No place matches “${query}”`} units={units}>
       <p>
         Check the spelling, or search by ZIP code or by coordinates such as
         42.8864, -78.8784.
@@ -66,9 +84,18 @@ export function NoMatch({ query }: { query: string }) {
   );
 }
 
-export function OutsideCoverage({ heading }: { heading: PlaceHeading }) {
+export function OutsideCoverage({
+  heading,
+  units,
+}: {
+  heading: PlaceHeading;
+  units: Units;
+}) {
   return (
-    <State title={`${heading.title} is outside the forecast area`}>
+    <State
+      title={`${heading.title} is outside the forecast area`}
+      units={units}
+    >
       {heading.detail && <p className="text-muted">{heading.detail}</p>}
       <p>
         open-wx uses National Weather Service data, which covers the United

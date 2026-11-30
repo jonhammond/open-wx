@@ -1,6 +1,6 @@
 import type { HourlyPeriod } from "@/lib/nws/schemas";
 import { timeParts } from "@/lib/time";
-import { fahrenheit, percent } from "@/lib/units";
+import { percent, unitSystem, type Units } from "@/lib/units";
 
 /**
  * One hour of the chart, with every label already formatted in the location's
@@ -15,7 +15,7 @@ export type HourPoint = {
   weekday: string;
   /** Clock hour in the location's zone, 0 to 23. */
   clock: number;
-  /** Whole degrees Fahrenheit. */
+  /** Whole degrees in the chosen unit. */
   temp: number | null;
   /** Chance of precipitation, whole percent. */
   pop: number | null;
@@ -28,7 +28,9 @@ const whole = (value: number | null) =>
 export function toHourPoints(
   periods: HourlyPeriod[],
   timeZone: string,
+  units: Units,
 ): HourPoint[] {
+  const { temperature } = unitSystem(units);
   return periods.map((period) => {
     const parts = timeParts(period.startTime, timeZone);
     const hour = `${parts.hour} ${parts.dayPeriod}`;
@@ -37,7 +39,7 @@ export function toHourPoints(
       hour,
       weekday: parts.weekday,
       clock: parts.hour24,
-      temp: whole(fahrenheit(period.temperature)),
+      temp: whole(temperature(period.temperature)),
       pop: whole(percent(period.probabilityOfPrecipitation)),
       night: !period.isDaytime,
     };

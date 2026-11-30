@@ -1,11 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
+  celsius,
   compass,
   fahrenheit,
+  hectopascals,
   inchesOfMercury,
+  kilometers,
+  kmh,
   miles,
   mph,
+  parseUnits,
   percent,
+  unitSystem,
   windText,
 } from "./units";
 
@@ -99,24 +105,104 @@ describe("compass", () => {
 
 describe("windText", () => {
   it("keeps the forecast's own wording", () => {
-    expect(windText("NW", "9 to 18 mph")).toBe("NW 9 to 18 mph");
+    expect(windText("NW", "9 to 18 mph", "us")).toBe("NW 9 to 18 mph");
   });
 
   it("converts a quantity", () => {
-    expect(windText("S", q("wmoUnit:km_h-1", 16.0934))).toBe("S 10 mph");
+    expect(windText("S", q("wmoUnit:km_h-1", 16.0934), "us")).toBe("S 10 mph");
   });
 
   it("reads as calm at zero", () => {
-    expect(windText("", q("wmoUnit:km_h-1", 0))).toBe("Calm");
-    expect(windText(null, "0 mph")).toBe("Calm");
+    expect(windText("", q("wmoUnit:km_h-1", 0), "us")).toBe("Calm");
+    expect(windText(null, "0 mph", "us")).toBe("Calm");
   });
 
   it("omits a missing direction", () => {
-    expect(windText(null, "5 mph")).toBe("5 mph");
+    expect(windText(null, "5 mph", "us")).toBe("5 mph");
   });
 
   it("is null without a speed", () => {
-    expect(windText("N", null)).toBeNull();
-    expect(windText("N", q("wmoUnit:km_h-1", null))).toBeNull();
+    expect(windText("N", null, "us")).toBeNull();
+    expect(windText("N", q("wmoUnit:km_h-1", null), "us")).toBeNull();
+  });
+});
+
+describe("metric converters", () => {
+  it("celsius", () => {
+    expect(celsius(q("wmoUnit:degF", 32))).toBe(0);
+    expect(celsius(q("wmoUnit:degC", 7))).toBe(7);
+    expect(celsius(q("wmoUnit:K", 7))).toBeNull();
+    expect(celsius(null)).toBeNull();
+  });
+  it("kmh", () => {
+    expect(kmh(q("wmoUnit:m_s-1", 10))).toBeCloseTo(36);
+    expect(kmh(q("wmoUnit:km_h-1", 5))).toBe(5);
+    expect(kmh(q("mi_h-1", 1))).toBeCloseTo(1.609344);
+    expect(kmh(q("wmoUnit:K", 1))).toBeNull();
+  });
+  it("kilometers", () => {
+    expect(kilometers(q("wmoUnit:m", 16093.44))).toBeCloseTo(16.09344);
+    expect(kilometers(q("wmoUnit:K", 1))).toBeNull();
+  });
+  it("hectopascals", () => {
+    expect(hectopascals(q("wmoUnit:Pa", 101325))).toBeCloseTo(1013.25);
+    expect(hectopascals(q("wmoUnit:K", 1))).toBeNull();
+  });
+});
+
+describe("parseUnits", () => {
+  it("is si only for the exact string si", () => {
+    expect(parseUnits("si")).toBe("si");
+    expect(parseUnits("SI")).toBe("us");
+    expect(parseUnits("us")).toBe("us");
+    expect(parseUnits(undefined)).toBe("us");
+    expect(parseUnits(["si", "us"])).toBe("us");
+    expect(parseUnits("")).toBe("us");
+  });
+});
+
+describe("unitSystem", () => {
+  it("describes US customary", () => {
+    const u = unitSystem("us");
+    expect(u.labels).toEqual({
+      temperature: "°F",
+      speed: "mph",
+      distance: "mi",
+      pressure: "inHg",
+    });
+    expect(u.freezing).toBe(32);
+    expect(u.axisStep).toBe(10);
+    expect(u.pressureDecimals).toBe(2);
+    expect(u.temperature(q("wmoUnit:degC", 0))).toBe(32);
+  });
+  it("describes metric", () => {
+    const u = unitSystem("si");
+    expect(u.labels).toEqual({
+      temperature: "°C",
+      speed: "km/h",
+      distance: "km",
+      pressure: "hPa",
+    });
+    expect(u.freezing).toBe(0);
+    expect(u.axisStep).toBe(5);
+    expect(u.pressureDecimals).toBe(0);
+    expect(u.temperature(q("wmoUnit:degF", 32))).toBe(0);
+  });
+});
+
+describe("windText metric", () => {
+  it("converts a range and a single speed", () => {
+    expect(windText("NW", "5 to 10 mph", "si")).toBe("NW 8 to 16 km/h");
+    expect(windText("S", "10 mph", "si")).toBe("S 16 km/h");
+  });
+  it("keeps calm and unknown wording", () => {
+    expect(windText(null, "0 mph", "si")).toBe("Calm");
+    expect(windText("N", "Light and variable", "si")).toBe(
+      "N Light and variable",
+    );
+  });
+  it("converts a quantity", () => {
+    expect(windText("S", q("wmoUnit:km_h-1", 16.4), "si")).toBe("S 16 km/h");
+    expect(windText(null, q("wmoUnit:km_h-1", 0), "si")).toBe("Calm");
   });
 });
