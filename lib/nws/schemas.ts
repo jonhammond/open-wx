@@ -118,7 +118,10 @@ export const observationSchema = z.object({
   properties: z.object({
     timestamp: dateTime,
     textDescription: orNull(z.string()),
+    // Deprecated upstream; read only for its day or night path segment.
+    icon: orNull(z.string()),
     temperature: orNull(quantity),
+    dewpoint: orNull(quantity),
     windDirection: orNull(quantity),
     windSpeed: orNull(quantity),
     windGust: orNull(quantity),

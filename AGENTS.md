@@ -40,8 +40,9 @@ Check Next 16.4 and MapLibre 6 APIs against current docs before writing code; do
 - Upstream responses are parsed with Zod schemas before use.
 - Expected states (no match, outside coverage, no forecast, no radar) are returned as a discriminated union. Only unexpected failures throw.
 - Times are formatted on the server in the location's `timeZone` from `/points`. One exception: the radar timestamp changes in the browser after load, so it is formatted there with the same explicit `timeZone`, never the browser's zone.
+- A server component that reads the clock calls `await connection()` first: with `partialPrefetching`, a prerender pass resolves `searchParams` and cached data, and `Date.now()` reached there is an error.
 - Env is validated in `lib/env.ts` and read through `getEnv()`; `instrumentation.ts` calls it at startup, so a missing value stops the server. `NWS_USER_AGENT` and `NWS_API_KEY` are required and server-only. Real values live in `.env.local` and Vercel project env.
-- E2E upstream mocks are MSW handlers in `e2e/mocks/`, started inside the Next server by `instrumentation.ts` when `MOCK_UPSTREAM=1`. Unhandled requests fail (`onUnhandledFrame: 'error'`). MSW bypasses Next's `fetch` cache, so `fetch`-level caching cannot be asserted in E2E.
+- E2E upstream mocks are MSW handlers in `e2e/mocks/`, started inside the Next server by `instrumentation.ts` when `MOCK_UPSTREAM=1`. Unhandled requests fail (`onUnhandledFrame: 'error'`). MSW bypasses Next's `fetch` cache, so `fetch`-level caching cannot be asserted in E2E. A latitude picks a mock scenario (failing, slow, stale, marine, another zone); see the constants in `e2e/mocks/handlers.ts`.
 - NWS data access is two layers: `fetch*(client, ...)` does the request and mapping and is what unit tests call; the exported `get*` wraps it in `'use cache: remote'`. Recorded upstream responses live in `e2e/mocks/fixtures/nws/`.
 - The per-IP rate limit is a Vercel Firewall rule, not code: path `/` with `q` present, 20 requests per 60 s per IP, then 429. There is no `proxy.ts`. Links to `/?q=` set `prefetch={false}`, so they do not spend the limit or upstream calls.
 

@@ -1,5 +1,12 @@
-import { http, HttpResponse } from "msw";
+import { delay, http, HttpResponse } from "msw";
+import alertsActive from "./fixtures/nws/alerts-active.json";
+import alertsNone from "./fixtures/nws/alerts-none.json";
+import forecast from "./fixtures/nws/forecast.json";
+import forecastHourly from "./fixtures/nws/forecast-hourly.json";
+import observation from "./fixtures/nws/observation.json";
+import marine from "./fixtures/nws/points-marine.json";
 import outsideCoverage from "./fixtures/nws/points-outside-coverage.json";
+import stations from "./fixtures/nws/stations.json";
 
 /** An office code no live NWS response carries. */
 const MOCK_GRID_ID = "MOCK";
@@ -12,6 +19,42 @@ export const FLAKY_LAT = 89.5;
 
 /** `/points` answers this pair with the 404 recorded for a non-US point. */
 export const OUTSIDE_COVERAGE = { lat: 51.5074, lon: -0.1278 };
+
+// A latitude picks a scenario, at any longitude. The server keeps its caches
+// and request counts for the whole run, and each coordinate pair in a
+// scenario gets its own grid cell, so a spec that needs a cold cache (or a
+// retried spec) uses a longitude of its own.
+
+/** `/alerts/active` answers with the two recorded alerts. */
+export const ALERTS_LAT = 85.5;
+
+/** `/points` answers with the recorded marine point, which has no grid. */
+export const MARINE_LAT = 84.5;
+
+/** `/points` reports this zone instead of America/Chicago. */
+export const HONOLULU_LAT = 83.5;
+export const HONOLULU_ZONE = "Pacific/Honolulu";
+
+/**
+ * The hourly forecast gets a 500 for the first two requests per grid cell
+ * (one client attempt plus its retry), then succeeds.
+ */
+export const HOURLY_FLAKY_LAT = 86.5;
+
+/** The hourly forecast takes `HOURLY_DELAY_MS` to answer. */
+export const HOURLY_SLOW_LAT = 87.5;
+export const HOURLY_DELAY_MS = 3000;
+
+/** Every station's latest observation is 3 hours old. */
+export const STALE_STATIONS_LAT = 88.5;
+
+/** The scenario is carried to the grid endpoints in the cell's x. */
+const GRID_X: Record<number, number> = {
+  [HOURLY_FLAKY_LAT]: 500,
+  [HOURLY_SLOW_LAT]: 501,
+  [STALE_STATIONS_LAT]: 502,
+};
+const DEFAULT_CELL = { x: 31, y: 80 };
 
 /** City in every mocked `/points` answer. */
 export const MOCK_CITY = "Mock City";
@@ -62,6 +105,27 @@ const PLACES: Record<string, ReturnType<typeof hit>[]> = {
 
 const pointRequests = new Map<string, number>();
 const geocodeRequests = new Map<string, number>();
+const hourlyRequests = new Map<string, number>();
+const scenarioCells = new Map<string, number>();
+
+function count(requests: Map<string, number>, key: string): number {
+  const next = (requests.get(key) ?? 0) + 1;
+  requests.set(key, next);
+  return next;
+}
+
+/** A scenario coordinate pair keeps one cell of its own for the whole run. */
+function cellFor(coords: string, lat: number) {
+  const x = GRID_X[lat];
+  if (x === undefined) return DEFAULT_CELL;
+  if (!scenarioCells.has(coords)) scenarioCells.set(coords, scenarioCells.size);
+  return { x, y: scenarioCells.get(coords)! };
+}
+
+const cellX = (cell: unknown) => Number(String(cell).split(",")[0]);
+
+const GRIDPOINT = "https://api.weather.gov/gridpoints/:wfo/:cell";
+const MINUTE_MS = 60_000;
 
 export const handlers = [
   http.get("https://api.weather.gov/points/:coords", ({ request, params }) => {
@@ -73,31 +137,81 @@ export const handlers = [
     if (coords === `${OUTSIDE_COVERAGE.lat},${OUTSIDE_COVERAGE.lon}`) {
       return HttpResponse.json(outsideCoverage, { status: 404 });
     }
-    const count = (pointRequests.get(coords) ?? 0) + 1;
-    pointRequests.set(coords, count);
-    if (coords.startsWith(`${FLAKY_LAT},`) && count <= 2) {
+    const lat = Number(coords.split(",")[0]);
+    if (lat === MARINE_LAT) return HttpResponse.json(marine);
+    const requests = count(pointRequests, coords);
+    if (lat === FLAKY_LAT && requests <= 2) {
       return HttpResponse.json({ status: 500 }, { status: 500 });
     }
+    const cell = cellFor(coords, lat);
     return HttpResponse.json({
       properties: {
         gridId: MOCK_GRID_ID,
-        gridX: 31,
-        gridY: 80,
-        timeZone: "America/Chicago",
+        gridX: cell.x,
+        gridY: cell.y,
+        timeZone: lat === HONOLULU_LAT ? HONOLULU_ZONE : "America/Chicago",
         radarStation: "KTWX",
         // The header shows this for coordinate input.
         relativeLocation: {
           properties: {
             // The flaky coordinates report the request count instead, so a
             // spec can tell a cached result from a fresh one.
-            city: coords.startsWith(`${FLAKY_LAT},`)
-              ? `Request ${count}`
-              : MOCK_CITY,
+            city: lat === FLAKY_LAT ? `Request ${requests}` : MOCK_CITY,
             state: "KS",
           },
         },
       },
     });
+  }),
+
+  // The recorded forecasts are Buffalo's, from 2026-11-29. Their times are
+  // fixed, so a spec can assert the exact labels for a zone.
+  http.get(`${GRIDPOINT}/forecast`, () => HttpResponse.json(forecast)),
+
+  http.get(`${GRIDPOINT}/forecast/hourly`, async ({ params }) => {
+    const x = cellX(params.cell);
+    if (x === GRID_X[HOURLY_FLAKY_LAT]) {
+      if (count(hourlyRequests, String(params.cell)) <= 2) {
+        return HttpResponse.json({ status: 500 }, { status: 500 });
+      }
+    } else if (x === GRID_X[HOURLY_SLOW_LAT]) {
+      await delay(HOURLY_DELAY_MS);
+    }
+    return HttpResponse.json(forecastHourly);
+  }),
+
+  http.get(`${GRIDPOINT}/stations`, ({ params }) => {
+    if (cellX(params.cell) !== GRID_X[STALE_STATIONS_LAT]) {
+      return HttpResponse.json(stations);
+    }
+    return HttpResponse.json({
+      features: ["STALE1", "STALE2", "STALE3"].map((id) => ({
+        properties: { stationIdentifier: id, name: `Stale Station ${id}` },
+      })),
+    });
+  }),
+
+  // The app only shows a reading under 90 minutes old, so the recorded one is
+  // re-stamped on each request.
+  http.get(
+    "https://api.weather.gov/stations/:id/observations/latest",
+    ({ params }) => {
+      const age = String(params.id).startsWith("STALE") ? 180 : 10;
+      return HttpResponse.json({
+        ...observation,
+        properties: {
+          ...observation.properties,
+          timestamp: new Date(Date.now() - age * MINUTE_MS).toISOString(),
+        },
+      });
+    },
+  ),
+
+  http.get("https://api.weather.gov/alerts/active", ({ request }) => {
+    const point = new URL(request.url).searchParams.get("point") ?? "";
+    return HttpResponse.json(
+      Number(point.split(",")[0]) === ALERTS_LAT ? alertsActive : alertsNone,
+    );
   }),
 
   http.get("https://nominatim.openstreetmap.org/search", ({ request }) => {
@@ -110,10 +224,9 @@ export const handlers = [
       return HttpResponse.json({ error: "down" }, { status: 503 });
     }
     if (query.startsWith(COUNTED_PLACE)) {
-      const count = (geocodeRequests.get(query) ?? 0) + 1;
-      geocodeRequests.set(query, count);
+      const requests = count(geocodeRequests, query);
       return HttpResponse.json([
-        hit(39.0483, -95.678, `Counted Place ${count}, Kansas, United States`),
+        hit(39.0483, -95.678, `Counted Place ${requests}, Kansas, United States`),
       ]);
     }
     return HttpResponse.json(PLACES[query] ?? []);

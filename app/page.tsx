@@ -1,8 +1,23 @@
+import { connection } from "next/server";
 import { Suspense } from "react";
 import {
   LocationHeader,
   LocationHeaderSkeleton,
 } from "@/components/location-header";
+import { Panel, PanelNote } from "@/components/panel";
+import { Alerts, AlertsSkeleton } from "@/components/panels/alerts";
+import {
+  CurrentConditions,
+  CurrentConditionsSkeleton,
+} from "@/components/panels/current-conditions";
+import {
+  Forecast3Day,
+  Forecast3DaySkeleton,
+} from "@/components/panels/forecast-3day";
+import {
+  HourlyChart,
+  HourlyChartSkeleton,
+} from "@/components/panels/hourly-chart";
 import { QueryBoundary } from "@/components/query-boundary";
 import { EmptyState, NoMatch, OutsideCoverage } from "@/components/states";
 import { placeHeading, shortenQuery } from "@/lib/location/display";
@@ -43,5 +58,68 @@ async function Dashboard({ searchParams }: { searchParams: SearchParams }) {
   if (result.status === "outside-coverage") {
     return <OutsideCoverage heading={placeHeading(location, null)} />;
   }
-  return <LocationHeader location={location} point={result.point} />;
+
+  // Each panel fetches its own data and streams when that data arrives, so a
+  // slow or failed upstream call holds back or replaces one panel only.
+  const { grid, timeZone } = result.point;
+  // The clock is a per-request value: `connection()` keeps it out of any
+  // prerender, and a server component renders once, so it is read once.
+  await connection();
+  // eslint-disable-next-line react-hooks/purity
+  const now = Date.now();
+  return (
+    <>
+      <LocationHeader location={location} point={result.point} now={now} />
+      <Panel
+        label="Active alerts"
+        className="mb-10"
+        errorTitle="Alerts didn't load"
+        skeleton={<AlertsSkeleton />}
+      >
+        <Alerts lat={location.lat} lon={location.lon} timeZone={timeZone} />
+      </Panel>
+      {grid === null ? (
+        // A marine point: NWS has alerts for it but no forecast grid.
+        <section aria-labelledby="no-forecast-heading">
+          <h2 id="no-forecast-heading" className="text-xl font-semibold">
+            No forecast for this point
+          </h2>
+          <PanelNote>
+            The National Weather Service has no land forecast here, which is
+            usual for a point over open water. Search for a place on shore.
+          </PanelNote>
+        </section>
+      ) : (
+        <div className="dash">
+          <Panel
+            id="now"
+            title="Now"
+            className="p-now"
+            errorTitle="Current conditions didn't load"
+            skeleton={<CurrentConditionsSkeleton />}
+          >
+            <CurrentConditions grid={grid} timeZone={timeZone} />
+          </Panel>
+          <Panel
+            id="days"
+            title="Next 3 days"
+            className="p-days"
+            errorTitle="The 3-day forecast didn't load"
+            skeleton={<Forecast3DaySkeleton />}
+          >
+            <Forecast3Day grid={grid} timeZone={timeZone} />
+          </Panel>
+          <Panel
+            id="hourly"
+            title="Next 72 hours"
+            className="p-hourly"
+            errorTitle="The hourly forecast didn't load"
+            skeleton={<HourlyChartSkeleton />}
+          >
+            <HourlyChart grid={grid} timeZone={timeZone} />
+          </Panel>
+        </div>
+      )}
+    </>
+  );
 }

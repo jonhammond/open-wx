@@ -7,13 +7,17 @@ import {
 } from "@/lib/location/display";
 import type { ResolvedLocation } from "@/lib/location/resolve";
 import type { Point } from "@/lib/nws/points";
+import { zoneAbbreviation } from "@/lib/time";
 
 export function LocationHeader({
   location,
   point,
+  now,
 }: {
   location: Extract<ResolvedLocation, { status: "ok" }>;
   point: Point;
+  /** Epoch milliseconds; decides between the zone's standard and daylight names. */
+  now: number;
 }) {
   const { title, detail } = placeHeading(location, point.place);
   return (
@@ -24,6 +28,9 @@ export function LocationHeader({
       <p className="mt-3 flex flex-wrap gap-x-7 gap-y-1 text-[0.9375rem] text-muted">
         {detail && <span>{detail}</span>}
         <span>{coordinateLabel(location.lat, location.lon)}</span>
+        <span>
+          Times shown in location time ({zoneAbbreviation(point.timeZone, now)})
+        </span>
       </p>
       {location.alternatives.length > 0 && (
         <div className="mt-2 text-[0.9375rem] text-muted">

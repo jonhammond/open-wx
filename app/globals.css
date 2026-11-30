@@ -11,6 +11,14 @@
   --muted: #51606f;
   --accent: #3b46b8;
   --accent-ink: #ffffff;
+  --temp: #a85a00;
+  --precip: #2674ad;
+  --night: rgba(22, 33, 44, 0.07);
+  --warn: #b3261e;
+  --warn-bg: #f8dfdb;
+  --adv: #6f4e00;
+  --adv-bar: #d9a400;
+  --adv-bg: #f6eac4;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -23,6 +31,14 @@
     --muted: #9aaab9;
     --accent: #a3b0ff;
     --accent-ink: #141d27;
+    --temp: #c98a2e;
+    --precip: #4e9bd6;
+    --night: rgba(0, 0, 0, 0.28);
+    --warn: #ff8a7c;
+    --warn-bg: #3a2026;
+    --adv: #f2cc5c;
+    --adv-bar: #f2cc5c;
+    --adv-bg: #33301f;
   }
 }
 
@@ -36,6 +52,14 @@
   --color-muted: var(--muted);
   --color-accent: var(--accent);
   --color-accent-ink: var(--accent-ink);
+  --color-temp: var(--temp);
+  --color-precip: var(--precip);
+  --color-night: var(--night);
+  --color-warn: var(--warn);
+  --color-warn-bg: var(--warn-bg);
+  --color-adv: var(--adv);
+  --color-adv-bar: var(--adv-bar);
+  --color-adv-bg: var(--adv-bg);
   --font-sans:
     Avenir, "Avenir Next", "Segoe UI", system-ui, -apple-system, Roboto,
     "Helvetica Neue", Arial, sans-serif;
@@ -66,6 +90,34 @@
 }
 
 @layer components {
+  /* Dashboard grid. The radar panel takes the right column in milestone 5. */
+  .dash {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 44px 48px;
+  }
+
+  @media (min-width: 1040px) {
+    .dash {
+      grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+      grid-template-areas:
+        "now days"
+        "hourly hourly";
+    }
+
+    .dash > .p-now {
+      grid-area: now;
+    }
+
+    .dash > .p-days {
+      grid-area: days;
+    }
+
+    .dash > .p-hourly {
+      grid-area: hourly;
+    }
+  }
+
   .btn {
     display: inline-flex;
     align-items: center;

@@ -199,7 +199,9 @@ describe("observationSchema", () => {
       properties: {
         timestamp: "2026-11-29T22:55:00+00:00",
         textDescription: "Mostly Cloudy",
+        icon: "https://api.weather.gov/icons/land/night/bkn?size=medium",
         temperature: { unitCode: "wmoUnit:degC", value: 9 },
+        dewpoint: { unitCode: "wmoUnit:degC", value: 3 },
         windDirection: { unitCode: "wmoUnit:degree_(angle)", value: 120 },
         windSpeed: { unitCode: "wmoUnit:km_h-1", value: 11.124 },
         windGust: { unitCode: "wmoUnit:km_h-1", value: null },
