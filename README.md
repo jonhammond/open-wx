@@ -12,6 +12,7 @@ Weather dashboard for any US location: live radar, current conditions, active al
 - Renders five panels that load and fail independently: alerts, current conditions, 3-day forecast, hourly chart, and radar.
 - Plays the last hour of radar as a loop on request, with a slider to pick a frame. Until then the map shows the newest frame only.
 - Names the place in the page title and in the link preview: a result URL pasted into a chat app shows a card with the location, drawn on request by `/og`.
+- Lists the last five locations you looked up on the start page. The list is kept in the browser's `localStorage`, never on the server, and a Clear button empties it.
 - Shows every time in the location's time zone, not the viewer's or the server's.
 - Covers the US and its territories, which is the extent of National Weather Service data. A query elsewhere gets an "outside coverage" state, not an error.
 
@@ -62,7 +63,7 @@ Caching is per data type, on the server, and only for successful responses:
 
 **System fonts only.** The design uses Avenir, which ships with macOS and iOS and would need a paid license to serve as a webfont. Other platforms get the fallback sans, and the page makes no font requests.
 
-**Not built:** accounts, saved locations, autocomplete (Nominatim's policy forbids it), and push notifications.
+**Not built:** accounts, locations saved on the server, autocomplete (Nominatim's policy forbids it), and push notifications.
 
 ## Lighthouse
 
@@ -96,7 +97,7 @@ npm run dev
 
 ## Testing
 
-- **Unit:** input parsing, geocode ranking, schema parsing against recorded NWS responses, time formatting, observation selection, the client's timeout and retry behavior, radar frame-time parsing, and the radar loop's frame choice and state transitions.
+- **Unit:** input parsing, the recent-locations list rules, geocode ranking, schema parsing against recorded NWS responses, time formatting, observation selection, the client's timeout and retry behavior, radar frame-time parsing, and the radar loop's frame choice and state transitions.
 - **End to end:** Playwright drives a production build. MSW runs inside the Next.js server and answers the NWS, Nominatim, and Census calls from recorded fixtures, so a run never reaches the real services. The browser-side radar and basemap requests are answered with Playwright routes. Failure cases are fixture locations wired to fail, slow down, or go stale.
 - **CI:** GitHub Actions runs lint, typecheck, unit, and E2E on every pull request and on `main`.
 

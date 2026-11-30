@@ -199,3 +199,127 @@ test("an unknown path renders the not-found page", async ({ page }) => {
   expect(response?.status()).toBe(404);
   await expect(heading(page)).toHaveText("Page not found");
 });
+
+test.describe("recent locations", () => {
+  const KEY = "open-wx:recent:v1";
+  const recentHeading = (page: Page) =>
+    page.getByRole("heading", { name: "Recent locations" });
+  const recentLinks = (page: Page) =>
+    page.getByRole("region", { name: "Recent locations" }).getByRole("link");
+  // The visit is recorded when the result page hydrates, which can be after
+  // its text is on screen, so wait for the write before leaving the page.
+  const recorded = (page: Page, q: string) =>
+    expect
+      .poll(() => page.evaluate((key) => localStorage.getItem(key), KEY))
+      .toContain(JSON.stringify(q));
+
+  test("appears after a visit, links to it, and is absent on a fresh visit", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await expect(field(page)).toBeVisible();
+    await expect(recentHeading(page)).toHaveCount(0);
+    await search(page, "Buffalo, NY");
+    await expect(heading(page)).toHaveText("Buffalo");
+    await expect(page.getByRole("main").getByText("Erie County, New York")).toBeVisible();
+    await recorded(page, "Buffalo, NY");
+    await page.goto("/");
+    await expect(recentHeading(page)).toBeVisible();
+    const link = recentLinks(page).first();
+    await expect(link).toHaveAttribute("href", "/?q=Buffalo%2C%20NY");
+    await expect(link).toHaveText("Buffalo");
+    await expect(
+      page.getByRole("region", { name: "Recent locations" }),
+    ).toContainText("Erie County, New York");
+    await link.click();
+    await expect(heading(page)).toHaveText("Buffalo");
+  });
+
+  test("is newest first and capped at 5", async ({ page }) => {
+    await page.goto("/");
+    await page.evaluate((key) => {
+      const list = [1, 2, 3, 4, 5].map((n) => ({ q: `old${n}`, title: `Old ${n}`, detail: null }));
+      localStorage.setItem(key, JSON.stringify(list));
+    }, KEY);
+    await search(page, "80202");
+    await expect(heading(page)).toHaveText("80202");
+    await expect(page.getByRole("main").getByText("Denver, Colorado")).toBeVisible();
+    await recorded(page, "80202");
+    await page.goto("/");
+    await expect(recentLinks(page)).toHaveCount(5);
+    await expect(recentLinks(page).first()).toHaveAttribute("href", "/?q=80202");
+    await expect(page.getByRole("link", { name: "Old 5" })).toHaveCount(0);
+  });
+
+  test("does not duplicate a location revisited in another letter case", async ({
+    page,
+  }) => {
+    await search(page, "Buffalo, NY");
+    await expect(heading(page)).toHaveText("Buffalo");
+    await expect(page.getByRole("main").getByText("Erie County, New York")).toBeVisible();
+    await recorded(page, "Buffalo, NY");
+    await page.goto("/?q=buffalo%2C%20ny");
+    await expect(heading(page)).toHaveText("Buffalo");
+    await expect(page.getByRole("main").getByText("Erie County, New York")).toBeVisible();
+    await recorded(page, "buffalo, ny");
+    await page.goto("/");
+    await expect(recentLinks(page)).toHaveCount(1);
+  });
+
+  test("shows on the no-match state, not on a result page", async ({ page }) => {
+    await search(page, "Buffalo, NY");
+    await expect(heading(page)).toHaveText("Buffalo");
+    await expect(page.getByRole("main").getByText("Erie County, New York")).toBeVisible();
+    await expect(recentHeading(page)).toHaveCount(0);
+    await recorded(page, "Buffalo, NY");
+    await search(page, "qwertyville, zz");
+    await expect(heading(page)).toHaveText("No place matches “qwertyville, zz”");
+    await expect(recentHeading(page)).toBeVisible();
+  });
+
+  test("Clear empties the list", async ({ page }) => {
+    await page.goto("/");
+    await page.evaluate((key) => {
+      localStorage.setItem(key, JSON.stringify([{ q: "a", title: "A", detail: null }]));
+    }, KEY);
+    await page.reload();
+    await expect(recentHeading(page)).toBeVisible();
+    await page.getByRole("button", { name: "Clear recent locations" }).click();
+    await expect(recentHeading(page)).toHaveCount(0);
+    expect(await page.evaluate((key) => localStorage.getItem(key), KEY)).toBeNull();
+    await expect(field(page)).toBeFocused();
+  });
+
+  test("blocked storage renders normally with no errors", async ({ page }) => {
+    const errors: Error[] = [];
+    page.on("pageerror", (error) => errors.push(error));
+    await page.addInitScript(() => {
+      Object.defineProperty(window, "localStorage", {
+        get() {
+          throw new DOMException("blocked", "SecurityError");
+        },
+      });
+    });
+    await page.goto("/");
+    await expect(heading(page)).toBeVisible();
+    await expect(recentHeading(page)).toHaveCount(0);
+    await search(page, "Buffalo, NY");
+    await expect(heading(page)).toHaveText("Buffalo");
+    await expect(page.getByRole("main").getByText("Erie County, New York")).toBeVisible();
+    await expect(page.getByRole("region", { name: "Active alerts" })).toBeVisible();
+    await expect(recentHeading(page)).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
+  test("links carry units=si", async ({ page }) => {
+    await page.goto("/");
+    await page.evaluate((key) => {
+      localStorage.setItem(key, JSON.stringify([{ q: "80202", title: "80202", detail: "Denver, Colorado" }]));
+    }, KEY);
+    await page.goto("/?units=si");
+    await expect(recentLinks(page).first()).toHaveAttribute(
+      "href",
+      "/?q=80202&units=si",
+    );
+  });
+});
