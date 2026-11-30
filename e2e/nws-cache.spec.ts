@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 import { FLAKY_LAT, OUTSIDE_COVERAGE } from "./mocks/handlers";
 
 // The mock answers the first two /points requests for this coordinate with a

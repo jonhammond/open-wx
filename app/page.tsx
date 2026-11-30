@@ -18,6 +18,7 @@ import {
   HourlyChart,
   HourlyChartSkeleton,
 } from "@/components/panels/hourly-chart";
+import { Radar, RadarSkeleton } from "@/components/panels/radar";
 import { QueryBoundary } from "@/components/query-boundary";
 import { EmptyState, NoMatch, OutsideCoverage } from "@/components/states";
 import { placeHeading, shortenQuery } from "@/lib/location/display";
@@ -61,7 +62,7 @@ async function Dashboard({ searchParams }: { searchParams: SearchParams }) {
 
   // Each panel fetches its own data and streams when that data arrives, so a
   // slow or failed upstream call holds back or replaces one panel only.
-  const { grid, timeZone } = result.point;
+  const { grid, timeZone, radarStation, place } = result.point;
   // The clock is a per-request value: `connection()` keeps it out of any
   // prerender, and a server component renders once, so it is read once.
   await connection();
@@ -108,6 +109,21 @@ async function Dashboard({ searchParams }: { searchParams: SearchParams }) {
             skeleton={<Forecast3DaySkeleton />}
           >
             <Forecast3Day grid={grid} timeZone={timeZone} />
+          </Panel>
+          <Panel
+            id="radar"
+            title="Radar"
+            className="p-radar"
+            errorTitle="The radar didn't load"
+            skeleton={<RadarSkeleton />}
+          >
+            <Radar
+              lat={location.lat}
+              lon={location.lon}
+              timeZone={timeZone}
+              radarStation={radarStation}
+              place={placeHeading(location, place).title}
+            />
           </Panel>
           <Panel
             id="hourly"

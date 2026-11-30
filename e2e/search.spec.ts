@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./test";
 import { COUNTED_PLACE, GEOCODER_DOWN, MOCK_CITY } from "./mocks/handlers";
 
 const heading = (page: Page) => page.getByRole("heading", { level: 1 });

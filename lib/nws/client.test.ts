@@ -10,7 +10,7 @@ import {
 import { delay, http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
 import { z } from "zod";
-import { createNwsClient, NwsError } from "./client";
+import { createNwsClient, httpStatusOf, NwsError } from "./client";
 
 const USER_AGENT = "(example.test, contact@example.test)";
 const API_KEY = "test-key-0123456789abcdef";
@@ -230,5 +230,36 @@ describe("NWS client", () => {
 
       expect(error.message).not.toContain(API_KEY);
     });
+  });
+});
+
+describe("httpStatusOf", () => {
+  it("reads the status of an HTTP failure", () => {
+    expect(httpStatusOf(new NwsError("NWS 503", { status: 503 }))).toBe(503);
+  });
+
+  it("is undefined for a timeout, a network failure, or another error", () => {
+    expect(httpStatusOf(new NwsError("NWS timed out"))).toBeUndefined();
+    expect(httpStatusOf(new Error("boom"))).toBeUndefined();
+    expect(httpStatusOf("boom")).toBeUndefined();
+    expect(httpStatusOf(null)).toBeUndefined();
+  });
+
+  it("reads the status from the digest of an error that crossed a cache boundary", () => {
+    const { digest } = new NwsError("NWS 404", { status: 404 });
+    const transported = Object.assign(new Error("generic"), { digest });
+    expect(httpStatusOf(transported)).toBe(404);
+  });
+
+  it("ignores a digest Next generated", () => {
+    const transported = Object.assign(new Error("generic"), { digest: "134315638" });
+    expect(httpStatusOf(transported)).toBeUndefined();
+  });
+
+  it("gives each HTTP failure its own digest and a timeout none", () => {
+    const first = new NwsError("NWS 500", { status: 500 });
+    const second = new NwsError("NWS 500", { status: 500 });
+    expect(first.digest).not.toBe(second.digest);
+    expect(new NwsError("NWS timed out").digest).toBeUndefined();
   });
 });

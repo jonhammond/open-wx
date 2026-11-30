@@ -9,6 +9,15 @@ these rules without being reminded:
   Do not read whole folders "to be safe."
 - When you only need part of a file, read that part, not the entire file.
 - Prefer a quick search to locate the right place over opening many files.
+- Before reading any file over 200 lines, grep for the section, then Read with
+  offset/limit.
+- MOCKUP.html and APP_PLAN.md: read only the block for the panel or section in
+  play.
+- Do not print several files in one shell call to get oriented. Use a `scout`
+  (Haiku) agent for multi-file surveys and bring back conclusions, not file
+  contents.
+- Screenshots: viewport-sized, not full-page; at most two per visual check.
+- Test output: show failures and the summary line only.
 
 ## Subagents (delegating busywork)
 

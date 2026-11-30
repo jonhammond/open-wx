@@ -19,6 +19,8 @@
   --adv: #6f4e00;
   --adv-bar: #d9a400;
   --adv-bg: #f6eac4;
+  --m-land: #dfe5e8;
+  --chip: rgba(255, 255, 255, 0.92);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -39,6 +41,8 @@
     --adv: #f2cc5c;
     --adv-bar: #f2cc5c;
     --adv-bg: #33301f;
+    --m-land: #1f2a36;
+    --chip: rgba(20, 29, 39, 0.9);
   }
 }
 
@@ -60,6 +64,8 @@
   --color-adv: var(--adv);
   --color-adv-bar: var(--adv-bar);
   --color-adv-bg: var(--adv-bg);
+  --color-map-land: var(--m-land);
+  --color-chip: var(--chip);
   --font-sans:
     Avenir, "Avenir Next", "Segoe UI", system-ui, -apple-system, Roboto,
     "Helvetica Neue", Arial, sans-serif;
@@ -90,7 +96,7 @@
 }
 
 @layer components {
-  /* Dashboard grid. The radar panel takes the right column in milestone 5. */
+  /* Dashboard grid. On a wide screen the radar takes the right column. */
   .dash {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -101,7 +107,8 @@
     .dash {
       grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
       grid-template-areas:
-        "now days"
+        "now radar"
+        "days radar"
         "hourly hourly";
     }
 
@@ -113,9 +120,23 @@
       grid-area: days;
     }
 
+    .dash > .p-radar {
+      grid-area: radar;
+    }
+
     .dash > .p-hourly {
       grid-area: hourly;
     }
+  }
+
+  /* The searched location on the radar map. MapLibre positions the element. */
+  .radar-pin {
+    width: 20px;
+    height: 20px;
+    border: 3px solid var(--bg);
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 0 1.5px var(--text);
   }
 
   .btn {
