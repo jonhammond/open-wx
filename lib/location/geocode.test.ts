@@ -224,6 +224,108 @@ describe("Nominatim geocoder", () => {
       expect(result).toHaveProperty("alternatives.length", 1);
     });
 
+    describe("house number", () => {
+      const named = (display_name: string, address: Record<string, string>) => ({
+        lat: "40.7622",
+        lon: "-73.9682",
+        display_name,
+        address: { country_code: "us", ...address },
+      });
+      const nameOf = async (hitBody: unknown) => {
+        nominatim(json([hitBody]));
+        const result = await geocoder.geocode(text("731 lexington ave"));
+        return result.status === "ok" ? result.place.name : null;
+      };
+
+      it("joins a leading house number to its street", async () => {
+        expect(
+          await nameOf(
+            named("731, Lexington Avenue, Manhattan, New York, 10022", {
+              house_number: "731",
+            }),
+          ),
+        ).toBe("731 Lexington Avenue, Manhattan, New York, 10022");
+      });
+
+      it("joins a house number that follows a place name", async () => {
+        expect(
+          await nameOf(
+            named("White House, 1600, Pennsylvania Avenue Northwest, Washington", {
+              house_number: "1600",
+            }),
+          ),
+        ).toBe("White House, 1600 Pennsylvania Avenue Northwest, Washington");
+      });
+
+      it("leaves a name alone when the hit has no house number", async () => {
+        expect(
+          await nameOf(named("80202, Denver, Colorado, United States", {})),
+        ).toBe("80202, Denver, Colorado, United States");
+      });
+
+      it("leaves a name alone when the house number is not one of its parts", async () => {
+        expect(
+          await nameOf(
+            named("Lexington Avenue, Manhattan, New York", {
+              house_number: "731",
+            }),
+          ),
+        ).toBe("Lexington Avenue, Manhattan, New York");
+      });
+
+      it("joins the house number in alternatives too", async () => {
+        nominatim(
+          json([
+            buffalo,
+            named("12, Main Street, Buffalo, Wyoming", { house_number: "12" }),
+          ]),
+        );
+        const result = await geocoder.geocode(text("buffalo"));
+        expect(result.status === "ok" && result.alternatives[0].name).toBe(
+          "12 Main Street, Buffalo, Wyoming",
+        );
+      });
+    });
+
+    describe("approximate", () => {
+      const street = (address: Record<string, string>) => ({
+        lat: "39.8849",
+        lon: "-104.9629",
+        display_name: "East 104th Avenue, Thornton, Colorado, United States",
+        address,
+      });
+      const houseQuery = text("2150 e 104th ave, thornton, co");
+
+      it("marks a street address answered without a house number", async () => {
+        nominatim(json([street({ country_code: "us" })]));
+        expect(await geocoder.geocode(houseQuery)).toMatchObject({
+          status: "ok",
+          approximate: true,
+        });
+      });
+
+      it("does not mark a hit that has the house number", async () => {
+        nominatim(json([street({ country_code: "us", house_number: "2150" })]));
+        expect(await geocoder.geocode(houseQuery)).not.toHaveProperty(
+          "approximate",
+        );
+      });
+
+      it("does not mark a hit outside coverage", async () => {
+        nominatim(json([street({ country_code: "gb" })]));
+        expect(await geocoder.geocode(houseQuery)).not.toHaveProperty(
+          "approximate",
+        );
+      });
+
+      it("does not mark a query without a house number", async () => {
+        nominatim(json([street({ country_code: "us" })]));
+        expect(
+          await geocoder.geocode(text("e 104th ave, thornton, co")),
+        ).not.toHaveProperty("approximate");
+      });
+    });
+
     it("returns no-match for an empty result", async () => {
       nominatim(json([]));
 
@@ -576,6 +678,42 @@ describe("withFallback", () => {
         always,
       ).geocode(query),
     ).rejects.toBe(failure);
+  });
+
+  describe("an approximate primary result", () => {
+    const rough: GeocodeResult = { ...ok, approximate: true };
+    const precise: GeocodeResult = {
+      status: "ok",
+      place: { lat: 3, lon: 4, name: "Precise" },
+      alternatives: [],
+    };
+
+    it("is replaced by the fallback's match", async () => {
+      expect(
+        await withFallback(stub(rough), stub(precise), always).geocode(query),
+      ).toBe(precise);
+    });
+
+    it("is kept when the fallback finds nothing or throws", async () => {
+      expect(
+        await withFallback(stub(rough), stub(miss), always).geocode(query),
+      ).toBe(rough);
+      expect(
+        await withFallback(
+          stub(rough),
+          stub(new GeocodeError("fallback down")),
+          always,
+        ).geocode(query),
+      ).toBe(rough);
+    });
+
+    it("is returned without asking the fallback for an ineligible query", async () => {
+      const fallback = stub(precise);
+      expect(
+        await withFallback(stub(rough), fallback, () => false).geocode(query),
+      ).toBe(rough);
+      expect(fallback.geocode).not.toHaveBeenCalled();
+    });
   });
 
   it("rethrows the fallback error when the primary returned no-match", async () => {

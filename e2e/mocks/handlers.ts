@@ -1,5 +1,6 @@
 import { delay, http, HttpResponse } from "msw";
 import censusAddress from "./fixtures/census/empire-state.json";
+import censusStreetOnly from "./fixtures/census/west-34th.json";
 import alertsActive from "./fixtures/nws/alerts-active.json";
 import alertsNone from "./fixtures/nws/alerts-none.json";
 import forecast from "./fixtures/nws/forecast.json";
@@ -98,12 +99,33 @@ export const COUNTED_PLACE = "counted place";
  */
 export const CENSUS_ADDRESS = "350 Fifth Ave, New York, NY";
 
-const hit = (lat: number, lon: number, name: string, country = "us") => ({
+/**
+ * A street address Nominatim answers with the street alone, so Census is
+ * asked to refine it. The fixture's matched address is
+ * `20 W 34TH ST, NEW YORK, NY, 10118`.
+ */
+export const STREET_ONLY_ADDRESS = "20 W 34th St, New York, NY";
+
+const hit = (
+  lat: number,
+  lon: number,
+  name: string,
+  country = "us",
+  houseNumber?: string,
+) => ({
   lat: String(lat),
   lon: String(lon),
   display_name: name,
-  address: { country_code: country },
+  address: {
+    country_code: country,
+    ...(houseNumber ? { house_number: houseNumber } : {}),
+  },
 });
+
+const CENSUS_MATCHES: Record<string, unknown> = {
+  [CENSUS_ADDRESS.toLowerCase()]: censusAddress,
+  [STREET_ONLY_ADDRESS.toLowerCase()]: censusStreetOnly,
+};
 
 /** Geocoder answers by normalized query. Any other query has no match. */
 const PLACES: Record<string, ReturnType<typeof hit>[]> = {
@@ -120,6 +142,15 @@ const PLACES: Record<string, ReturnType<typeof hit>[]> = {
       38.8977,
       -77.0365,
       "White House, 1600, Pennsylvania Avenue Northwest, Washington, District of Columbia, 20500, United States",
+      "us",
+      "1600",
+    ),
+  ],
+  [STREET_ONLY_ADDRESS.toLowerCase()]: [
+    hit(
+      40.7494,
+      -73.9877,
+      "West 34th Street, Manhattan, New York County, New York, 10001, United States",
     ),
   ],
   london: [
@@ -250,9 +281,9 @@ export const handlers = [
     ({ request }) => {
       const address = new URL(request.url).searchParams.get("address");
       return HttpResponse.json(
-        address?.toLowerCase() === CENSUS_ADDRESS.toLowerCase()
-          ? censusAddress
-          : { result: { addressMatches: [] } },
+        (CENSUS_MATCHES[address?.toLowerCase() ?? ""] ?? {
+          result: { addressMatches: [] },
+        }) as never,
       );
     },
   ),

@@ -4,6 +4,7 @@ import {
   COUNTED_PLACE,
   GEOCODER_DOWN,
   MOCK_CITY,
+  STREET_ONLY_ADDRESS,
 } from "./mocks/handlers";
 
 const heading = (page: Page) => page.getByRole("heading", { level: 1 });
@@ -71,6 +72,14 @@ test.describe("?q= round-trips for each input type", () => {
     await expect(page.getByRole("contentinfo")).toContainText(
       "U.S. Census Bureau Geocoder",
     );
+  });
+
+  test("street address Nominatim answers with the street alone is refined by Census", async ({
+    page,
+  }) => {
+    await search(page, STREET_ONLY_ADDRESS);
+    await expect(heading(page)).toHaveText("20 W 34th St");
+    await expect(page.getByText("New York, NY, 10118")).toBeVisible();
   });
 
   test("coordinates", async ({ page }) => {

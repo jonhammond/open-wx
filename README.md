@@ -19,7 +19,7 @@ Weather dashboard for any US location: live radar, current conditions, active al
 |---|---|---|
 | Forecast, observations, alerts | NWS API (`api.weather.gov`) | Server |
 | Geocoding | Nominatim (OpenStreetMap) | Server |
-| Geocoding, street addresses Nominatim misses | U.S. Census Bureau Geocoder | Server |
+| Geocoding, street addresses Nominatim misses or places only by street | U.S. Census Bureau Geocoder | Server |
 | Radar: lower 48, Alaska, Hawaii, Caribbean, Guam | NOAA MRMS WMS tiles on a MapLibre map | Browser |
 | Radar, elsewhere or without WebGL | NWS RIDGE station loop (GIF) | Browser |
 | Basemap | OpenFreeMap vector style | Browser |

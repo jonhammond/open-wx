@@ -17,7 +17,16 @@ export type Place = { lat: number; lon: number; name: string };
 export type GeocodeQuery = Extract<ParsedQuery, { kind: "zip" | "text" }>;
 
 export type GeocodeResult =
-  | { status: "ok"; place: Place; alternatives: Place[] }
+  | {
+      status: "ok";
+      place: Place;
+      alternatives: Place[];
+      /**
+       * The query named a house number and the place, inside NWS coverage, has
+       * none: usually the street alone. A street-address provider may do better.
+       */
+      approximate?: true;
+    }
   | { status: "no-match" };
 
 /** Swappable provider boundary; a failure throws, a miss returns `no-match`. */
@@ -50,7 +59,12 @@ const hitsSchema = z.array(
     lat: coordinate(90),
     lon: coordinate(180),
     display_name: z.string().min(1),
-    address: z.object({ country_code: z.string().optional() }).optional(),
+    address: z
+      .object({
+        country_code: z.string().optional(),
+        house_number: z.string().optional(),
+      })
+      .optional(),
   }),
 );
 
@@ -90,6 +104,20 @@ function createSerialQueue(spacingMs: number): Schedule {
   };
 }
 
+/**
+ * Nominatim lists a house number as its own part: "731, Lexington Avenue".
+ * Only the hit's `house_number` is joined to the next part, since a leading
+ * ZIP looks the same.
+ */
+function joinHouseNumber(name: string, houseNumber: string | undefined) {
+  if (!houseNumber) return name;
+  const parts = name.split(", ");
+  const at = parts.indexOf(houseNumber);
+  if (at === -1 || at === parts.length - 1) return name;
+  parts.splice(at, 2, `${houseNumber} ${parts[at + 1]}`);
+  return parts.join(", ");
+}
+
 export function createNominatimGeocoder({
   spacingMs = 1000,
   ...options
@@ -119,20 +147,28 @@ export function createNominatimGeocoder({
         covered: COVERED.includes(
           hit.address?.country_code?.toLowerCase() ?? "",
         ),
+        hasHouseNumber: Boolean(hit.address?.house_number),
         place: {
           lat: roundCoordinate(hit.lat),
           lon: roundCoordinate(hit.lon),
-          name: hit.display_name,
+          name: joinHouseNumber(hit.display_name, hit.address?.house_number),
         },
       }));
       // Covered hits first; upstream order is kept within each group.
-      const [place, ...alternatives] = [
+      const [top, ...rest] = [
         ...hits.filter((hit) => hit.covered),
         ...hits.filter((hit) => !hit.covered),
-      ].map((hit) => hit.place);
+      ];
 
-      if (!place) return { status: "no-match" };
-      return { status: "ok", place, alternatives };
+      if (!top) return { status: "no-match" };
+      const approximate =
+        isStreetAddress(query) && top.covered && !top.hasHouseNumber;
+      return {
+        status: "ok",
+        place: top.place,
+        alternatives: rest.map((hit) => hit.place),
+        ...(approximate ? { approximate } : {}),
+      };
     },
   };
 }
@@ -159,33 +195,38 @@ export function isStreetAddress(query: GeocodeQuery): boolean {
 }
 
 /**
- * Asks `fallback` when `primary` finds nothing or throws, for eligible queries
- * only. A miss that was not confirmed (a throw on either side) is rethrown, so
- * the cache wrapper does not store it.
+ * Asks `fallback`, for eligible queries only, when `primary` finds nothing,
+ * throws, or returns an approximate place.
+ *
+ * - Approximate place: the fallback's match replaces it; if the fallback
+ *   misses or throws, the place stands, since `primary` did confirm it.
+ * - Miss or throw: a miss that was not confirmed (a throw on either side) is
+ *   rethrown, so the cache wrapper does not store it.
  */
 export function withFallback(
   primary: Geocoder,
   fallback: Geocoder,
   eligible: (query: GeocodeQuery) => boolean,
 ): Geocoder {
+  const tryFallback = (query: GeocodeQuery) =>
+    fallback.geocode(query).catch(() => undefined);
   return {
     async geocode(query) {
-      let primaryError: unknown;
+      if (!eligible(query)) return primary.geocode(query);
+
+      let found: GeocodeResult;
       try {
-        const result = await primary.geocode(query);
-        if (result.status !== "no-match" || !eligible(query)) return result;
-      } catch (error) {
-        if (!eligible(query)) throw error;
-        primaryError = error;
+        found = await primary.geocode(query);
+      } catch (primaryError) {
+        const rescued = await tryFallback(query);
+        if (rescued?.status === "ok") return rescued;
+        throw primaryError;
       }
-      const failed = primaryError !== undefined;
-      try {
-        const result = await fallback.geocode(query);
-        if (result.status === "ok" || !failed) return result;
-      } catch (error) {
-        throw failed ? primaryError : error;
-      }
-      throw primaryError;
+      if (found.status === "no-match") return fallback.geocode(query);
+      if (!found.approximate) return found;
+
+      const refined = await tryFallback(query);
+      return refined?.status === "ok" ? refined : found;
     },
   };
 }
