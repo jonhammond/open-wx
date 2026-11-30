@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { test as base } from "@playwright/test";
+import { expect as baseExpect, test as base } from "@playwright/test";
 
 export { expect, type Page } from "@playwright/test";
 
@@ -8,6 +8,9 @@ export { expect, type Page } from "@playwright/test";
 // server never sees them. Every spec imports `test` from here, which answers
 // those hosts with `page.route`, so no run reaches the live services. A spec
 // that needs another answer adds its own route; the newest route wins.
+//
+// The fixture also fails any spec whose page logs a Content-Security-Policy
+// violation, so every spec doubles as a check of the header in next.config.ts.
 
 export const WMS_HOST = "https://opengeo.ncep.noaa.gov/**";
 export const BASEMAP_HOST = "https://tiles.openfreemap.org/**";
@@ -38,6 +41,12 @@ const BLANK_GIF = Buffer.from(
 
 export const test = base.extend({
   page: async ({ page }, run) => {
+    const cspViolations: string[] = [];
+    page.on("console", (message) => {
+      if (message.text().includes("Content Security Policy")) {
+        cspViolations.push(message.text());
+      }
+    });
     // An empty style: the map loads and draws the radar layer over nothing.
     await page.route(BASEMAP_HOST, (route) =>
       route.fulfill({
@@ -63,5 +72,6 @@ export const test = base.extend({
       route.fulfill({ contentType: "image/gif", body: BLANK_GIF }),
     );
     await run(page);
+    baseExpect(cspViolations, "Content-Security-Policy violations").toEqual([]);
   },
 });

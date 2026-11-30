@@ -9,6 +9,7 @@ import {
   type RasterTileSource,
 } from "maplibre-gl";
 import { useEffect, useEffectEvent, useRef } from "react";
+import { withSpriteIconNames } from "@/lib/radar/basemap";
 import { CONUS } from "@/lib/radar/source";
 
 // MapLibre 6 ships its worker as a separate module. The bundler emits it as
@@ -89,6 +90,8 @@ export default function RadarCanvas({
       map = new MapLibreMap({
         container: container.current,
         style: style(),
+        // Also applied by the `setStyle` call below.
+        transformStyle: (_previous, next) => withSpriteIconNames(next),
         center: [lon, lat],
         zoom: 7,
         minZoom: 3,

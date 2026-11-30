@@ -226,7 +226,11 @@ Commit `.env.example` only. Startup fails fast if `NWS_USER_AGENT` or `NWS_API_K
 
 **Security headers** (`next.config.ts`)
 
-- `Content-Security-Policy`: `worker-src blob:` for MapLibre workers; `connect-src` and `img-src` entries for the OpenFreeMap hosts, `opengeo.ncep.noaa.gov`, and `radar.weather.gov`. Exact directives are taken from the MapLibre 6 and Next 16.4 CSP docs, including how Next's inline streaming scripts are allowed (nonce or hash). Ship as `Content-Security-Policy-Report-Only` first and enforce after a clean run.
+- `Content-Security-Policy`, enforced (decided in milestone 6): `default-src 'self'`; `script-src 'self' 'unsafe-inline'` (plus `'unsafe-eval'` in development only); `style-src 'self' 'unsafe-inline'`; `img-src 'self' data: blob: https://radar.weather.gov`; `connect-src 'self' https://tiles.openfreemap.org https://opengeo.ncep.noaa.gov`; `worker-src 'self'`; `font-src 'self'`; `object-src 'none'`; `base-uri 'self'`; `form-action 'self'`; `frame-ancestors 'none'`.
+  - No nonce: the Next 16.4 CSP guide says a nonce needs per-request rendering and is incompatible with Partial Prerendering, and it needs a `proxy.ts`. `experimental.sri` with `script-src 'self'` was tried and blocks Next's inline streaming scripts, which are generated per response. `'unsafe-inline'` is accepted because the page holds no session, cookie, or user content and injects no HTML.
+  - MapLibre fetches the style, vector tiles, glyphs, sprites, WMS tiles, and `GetCapabilities`, so those hosts are in `connect-src`, not `img-src`. Its worker is a same-origin file (`setWorkerUrl`), so `worker-src` needs no `blob:`. The station loop is an `<img>`.
+  - A new host the browser contacts needs an entry here. The E2E fixture (`e2e/test.ts`) fails any spec whose page logs a CSP violation.
+  - Not yet checked on a Vercel deployment. The preview toolbar loads from `vercel.live`, which this policy does not allow, so expect its violations on preview URLs only.
 - `Permissions-Policy: geolocation=(self)`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`.
 
 **Deployment**
@@ -266,7 +270,7 @@ Commit `.env.example` only. Startup fails fast if `NWS_USER_AGENT` or `NWS_API_K
 | 3 | Page shell, search form, URL state, footer, `robots.ts`, rate limit, empty / no-match / out-of-coverage states | `/?q=` round-trips for every input type; excess requests from one IP are rejected |
 | 4 | Alerts, current conditions, 3-day, hourly panels with skeletons and error boundaries | Panels stream independently under throttling; times match the location's zone for a location outside the viewer's zone |
 | 5 | Radar map + GIF fallback + frame-time lookup and refresh | Radar renders for a CONUS and a non-CONUS location; the label matches the `TIME` in the tile requests and advances when NOAA publishes a frame; with `GetCapabilities` blocked, the map still renders with the "Latest radar" label |
-| 6 | Responsive, dark mode, metadata, security headers, accessibility pass (data-table alternative for the chart, alert severity not conveyed by color alone, text alternative for the radar) | Lighthouse 95+ in all four categories on a `/?q=` result page; no CSP violations in the console |
+| 6 | Responsive, dark mode, metadata, security headers, accessibility pass (data-table alternative for the chart, alert severity not conveyed by color alone, text alternative for the radar) | Lighthouse 95+ in all four categories on a `/?q=` result page, not counting the SEO `is-crawlable` audit: `robots.ts` disallows `/?q=` on purpose (section 2, abuse control), so that audit fails there and SEO reads 66 (measured in milestone 6); no CSP violations in the console |
 | 7 | E2E against MSW fixtures, README (screenshot, decisions and trade-offs, Lighthouse), deploy to Vercel, attach custom domain | `https://open-wx.jonhammond.org` serves the app over TLS; URL at top of README |
 
 Estimate: 2 to 3 days for milestones 0-7.
@@ -281,6 +285,7 @@ Estimate: 2 to 3 days for milestones 0-7.
   - MSW replaces global `fetch` above the layer where Next applies its `fetch` cache, so mocked responses are never `fetch`-cached (found in milestone 0). Function-level caches (`'use cache'`, `unstable_cache`) are unaffected, so the geocoder cache is active in E2E runs; only `fetch`-level caching cannot be asserted there.
   - `onUnhandledFrame: 'error'` (the MSW 3 name for `onUnhandledRequest`), so a run never reaches live NWS or Nominatim. The non-US spec uses a query with no US match.
   - Radar requests start in the browser, so the basemap style, `GetCapabilities`, tiles, and the loop GIF are mocked with `page.route`, not MSW. The routes live in `e2e/test.ts`, and every spec imports `test` from it, so no spec reaches those hosts. Specs (`e2e/radar.spec.ts`, browser clock set with `page.clock`): the label shows the fixture frame time in the location's zone and the tile requests carry that `TIME`; a newer frame at the next 60 s check moves the label and the tiles, and an unchanged one requests nothing; a frame over 15 min old reads "delayed"; a failing `GetCapabilities` yields the "Latest radar" label with the map still rendered; a color scheme change keeps the layer; no WebGL and a non-CONUS point show the station loop; a non-CONUS point with no station shows the note.
+  - The same fixture collects console messages and fails a spec whose page logs a Content-Security-Policy violation, so every spec checks the header. `e2e/shell.spec.ts` covers the security headers on `/`, `/?q=`, and `/robots.txt`; the canonical URL, `color-scheme`, and `theme-color` tags; the skip link; and no sideways scrolling at 320, 390, and 768 px. It also covers the two layout rules behind the Lighthouse score: `<main>` is at least one screen tall, so the footer starts below the first screen and streamed content cannot shift it in view (the footer shift measured 0.167 CLS in milestone 6), and layout shift stays under 0.1 on a 412 px phone while a slow panel streams in; and the map chunk loads only after a scroll brings the radar near.
 - **Live (opt-in):** `npm run test:live` runs `lib/nws/live.test.ts` against the real api.weather.gov (land, non-CONUS, marine, and non-US points; both forecasts; stations and observations; alerts). It reads `NWS_USER_AGENT` and `NWS_API_KEY` from the environment or `.env.local` and is skipped in `npm test` and CI.
 - **Recorded fixtures:** `e2e/mocks/fixtures/nws/` holds live responses recorded 2026-11-29, used by the schema and endpoint unit tests and by the MSW handlers.
 - **Manual:** live run with `City, ST`, ZIP, address, `lat,lon`, a non-US city, an Alaska or Hawaii location; network throttled to confirm streaming.
@@ -298,10 +303,10 @@ Estimate: 2 to 3 days for milestones 0-7.
 | NWS intermittent 5xx and stale grids | One retry, per-panel error boundary, hourly fallback for current conditions |
 | MRMS WMS outage or URL change | RIDGE GIF fallback; IEM tiles as backup source |
 | `GetCapabilities` format changes, or MRMS stops publishing new frames | A parse failure degrades to the unpinned layer and a "Latest radar" label; a newest frame older than 15 min is labeled "delayed" |
-| MapLibre bundle weight vs Lighthouse target | Dynamic import, load map after the forecast panels |
+| MapLibre bundle weight vs Lighthouse target | Dynamic import, requested only once the map's box is within 200 px of the viewport (`radar-map.client.tsx`); on a phone the radar is below the first screen, so the page loads without the 291 KB chunk |
 | `'use cache'` default store does not persist on serverless | Verified in milestone 0; NWS data uses `'use cache: remote'` |
 | `'use cache: remote'` entries are dropped on every deploy | Accepted for NWS data (lifetimes of 1 d or less). The geocoder uses `unstable_cache`, which persists across deploys |
-| CSP breaks MapLibre or Next streaming | Ship as `Report-Only` first; enforce after a clean run |
+| CSP breaks MapLibre or Next streaming | Every E2E spec fails on a CSP violation logged by its page (`e2e/test.ts`); checked against the live hosts in milestone 6 |
 | MSW does not intercept Next's server-side `fetch` under Turbopack | Proven in milestone 0; fallback is a local stub HTTP server with upstream base URLs overridden by env |
 
 ## 11. Resume line
