@@ -40,7 +40,7 @@ All are my calls unless marked. Change any before the build starts.
 | Times | Formatted on the server in the location's `timeZone`; the radar timestamp is formatted in the browser with the same explicit `timeZone` | Server is UTC and the viewer may be elsewhere. The radar frame changes after load, so the server cannot format it |
 | 3-day cards | A leading "Tonight" card is extra; three full days always follow | Evening loads would otherwise show about 2.5 days |
 | Cache store | Chosen in milestone 0: `'use cache: remote'` for NWS data; `unstable_cache` around the geocoder's fetch and schema parse | The default `'use cache'` store is per-instance memory. `'use cache: remote'` is shared across instances, but its keys include the deployment ID, so every deploy starts empty. That is fine for lifetimes of a day or less and not for the 30 d geocode cache. The Next docs name `unstable_cache` as the store for non-`fetch` results that must persist across deploys; wrapping fetch plus parse means only a validated result is stored |
-| Abuse control | `robots.ts` disallows `/?q=`; per-IP rate limit in MVP. Milestone 0 confirmed a Vercel WAF rate-limit rule is available on Hobby (1 rule per project, fixed window of 10 s to 10 min, keyed by IP or JA4, 1M allowed requests included); milestone 3 picks between that rule and `proxy.ts` | Every unique query costs one Nominatim call and about six NWS calls under this app's User-Agent |
+| Abuse control | `robots.ts` disallows `/?q=`; per-IP rate limit in MVP. Milestone 0 confirmed a Vercel WAF rate-limit rule is available on Hobby (1 rule per project, fixed window of 10 s to 10 min, keyed by IP or JA4, 1M allowed requests included); milestone 3 chose that rule over `proxy.ts`, whose in-memory counter is per instance: path `/` with `q` present, 20 requests per 60 s per IP, then 429. The rule lives in the project's Firewall config, since `vercel.json` accepts only `deny` and `challenge` actions | Every unique query costs one Nominatim call and about six NWS calls under this app's User-Agent |
 | Typeface | Avenir (yours), from the system font stack with no webfont (mine) | Avenir ships with macOS and iOS. It is a commercial typeface, so serving it as a webfont needs a paid license. Other platforms get the fallback sans |
 | Units | US customary only in MVP | Toggle is a stretch item |
 | Hosting | Vercel Hobby, served at `https://open-wx.jonhammond.org` (yours) | $0, native Next.js 16 support, no adapter or storage to provision |
@@ -134,7 +134,7 @@ MapLibre 6 and Next 16.4 APIs must be checked against current docs (context7) du
         └─ <Panel> Radar          client map; tiles and frame-time lookup go browser -> NOAA directly
 ```
 
-`<Panel>` = `Suspense` (skeleton fallback) + error boundary (message and retry). Retry calls `router.refresh()` inside a transition and then resets the boundary, since a reset alone re-renders the same failed payload (confirm the current API in the Next 16.4 docs).
+`<Panel>` = `Suspense` (skeleton fallback) + error boundary (message and retry). The boundary comes from `catchError` (`next/error`, stable since 16.3) and the button calls its `retry()`, which re-fetches the children; `reset()` alone re-renders the same failed payload. Boundaries that depend on `?q=` are keyed by the query (`components/query-boundary.tsx`): the built-in boundary resets on a pathname change only, and an unkeyed `Suspense` keeps the previous result on screen during a client navigation.
 
 `resolveLocation` and `getPoint` return a discriminated union (`ok` / `no-match` / `outside-coverage`) and `Dashboard` renders the matching state. Panels do the same for `no-forecast` and `no-radar`. Only unexpected upstream failures throw into the error boundary.
 
@@ -142,10 +142,15 @@ MapLibre 6 and Next 16.4 APIs must be checked against current docs (context7) du
 
 ```
 app/
-  layout.tsx, page.tsx, globals.css, not-found.tsx, error.tsx, global-error.tsx, robots.ts
+  layout.tsx                   header (brand + search form) and footer around every page
+  page.tsx, globals.css, not-found.tsx, error.tsx, global-error.tsx, robots.ts
 components/
   search-form.tsx              client; GET form to /?q=, geolocation button
-  panel.tsx                    Suspense + error boundary wrapper
+  panel.tsx                    Suspense + error boundary wrapper (milestone 4)
+  error-boundary.tsx           client; catchError boundary + the message with its retry button
+  query-boundary.tsx           client; Suspense + error boundary keyed by ?q=
+  states.tsx                   empty, no-match, outside-coverage, example links
+  location-header.tsx          place name, coordinates, "did you mean" links, skeleton
   footer.tsx                   data attribution + disclaimer
   panels/alerts.tsx            server
   panels/current-conditions.tsx server
@@ -156,6 +161,7 @@ lib/
   location/parse.ts            lat,lon detection, normalization, rounding
   location/geocode.ts          Geocoder interface + Nominatim adapter + unstable_cache wrapper
   location/resolve.ts          resolveLocation: parse, then geocode unless the input is lat,lon
+  location/display.ts          header text, ?q= values and links, geolocation rounding
   nws/client.ts                fetch wrapper: User-Agent + API key headers, Accept, 8 s timeout, one retry on 5xx/timeout, keyless retry on 401/403, typed errors
   env.ts                       Zod-validated server env; throws at startup if a required var is missing
   nws/schemas.ts               Zod schemas
@@ -165,7 +171,6 @@ lib/
   radar/frame-time.ts          newest frame time from WMS GetCapabilities XML (pure string parsing, no DOM)
   units.ts                     SI -> US conversion for observations
   time.ts                      formatting in the location's timeZone (isomorphic; the radar label calls it in the browser)
-proxy.ts                       per-IP rate limit (unless a Vercel Firewall rule covers it)
 next.config.ts                 cacheComponents, security headers
 e2e/                           Playwright specs + MSW fixtures
 ```
@@ -186,7 +191,7 @@ e2e/                           Playwright specs + MSW fixtures
 Cache rules:
 
 - **Store:** confirmed in milestone 0 against the Next 16.4 docs. The default `'use cache'` store is per-instance memory, which does not persist across serverless invocations, so NWS data functions use `'use cache: remote'` (on Vercel, the Runtime Cache). Remote entries are keyed by deployment and do not carry over to a new deploy.
-- **Geocoder store:** the 30 d geocode cache is the main Nominatim-policy mitigation and must outlive deploys, so the Nominatim adapter wraps its fetch and Zod parse in `unstable_cache(fn, ['geocode'], { revalidate: 2592000 })`, keyed by the normalized query. The function throws on a non-200 response, a timeout, or a body that fails the schema, so only a validated result (including a genuine empty one) is stored. The plain `fetch` cache also persists across deploys but stores any `200` body before it is validated, and `revalidateTag` cannot evict from a render, so a malformed `200` would be kept for 30 d. `unstable_cache` is a legacy API that the 16.4 docs keep for exactly this case; move to `'use cache: remote'` once its entries persist across deployments. Milestone 1 tests that a throwing call stores nothing; `/probe` shows both stores so persistence across a deploy can be checked on a preview. The `unstable_cache` key includes the wrapped callback's compiled source text (`cb.toString()`), so a deploy that changes that text (an edit to `withGeocodeCache`, or different minifier output after a Next upgrade) starts the geocode cache empty. Accepted: the result is a cold cache, not wrong data. Keep the callback a single expression, and at milestone 3, once the geocoder is in the bundle, compare its compiled text across two builds that differ by an unrelated edit.
+- **Geocoder store:** the 30 d geocode cache is the main Nominatim-policy mitigation and must outlive deploys, so the Nominatim adapter wraps its fetch and Zod parse in `unstable_cache(fn, ['geocode'], { revalidate: 2592000 })`, keyed by the normalized query. The function throws on a non-200 response, a timeout, or a body that fails the schema, so only a validated result (including a genuine empty one) is stored. The plain `fetch` cache also persists across deploys but stores any `200` body before it is validated, and `revalidateTag` cannot evict from a render, so a malformed `200` would be kept for 30 d. `unstable_cache` is a legacy API that the 16.4 docs keep for exactly this case; move to `'use cache: remote'` once its entries persist across deployments. Milestone 1 tests that a throwing call stores nothing; persistence across a deploy was checked on a preview at milestone 0. The `unstable_cache` key includes the wrapped callback's compiled source text (`cb.toString()`), so a deploy that changes that text (an edit to `withGeocodeCache`, or different minifier output after a Next upgrade) starts the geocode cache empty. Accepted: the result is a cold cache, not wrong data. Keep the callback a single expression. Checked at milestone 3: two builds that differ by an unrelated edit compile it to the same text.
 - **No negative caching of failures:** only successful upstream responses are cached. A geocoder 429/5xx or timeout throws and is never stored as "no match" (the geocoder function throws inside `unstable_cache`, and a `'use cache'` function that throws stores nothing; milestones 1 and 2 test both). A genuine empty result is cached.
 - **Lifetime mapping:** each lifetime in the table is the `cacheLife` `expire`, with `revalidate` at half of it (`lib/nws/lifetime.ts`), so an entry refreshes in the background from the halfway point and is never served past its lifetime. Each cached function wraps a `fetch*` function that takes the client as an argument; unit tests call the `fetch*` function, since the `'use cache'` directive only takes effect under the Next compiler.
 - **Payload size:** the station list is requested with `?limit=3` (the panel tries at most 3 stations) and the hourly forecast is cut to 72 periods before it is cached.
@@ -224,9 +229,9 @@ Commit `.env.example` only. Startup fails fast if `NWS_USER_AGENT` or `NWS_API_K
 
 - **Query parsing:** `^\s*-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?\s*$` with range checks means coordinates; everything else goes to the geocoder, including an out-of-range pair. Input over 200 chars (after trimming) returns no-match without a geocoder call. Coordinates are rounded to 4 decimals, the precision `/points` accepts. Free text is NFKC-normalized, whitespace-collapsed, and lowercased, since it is the geocode cache key.
 - **ZIP input:** `^\d{5}(-\d{4})?$` uses Nominatim's structured `postalcode=` query with `countrycodes=us,pr,gu,vi,as,mp` instead of free-form search.
-- **Geocode ranking:** one unrestricted Nominatim call (`limit=5`), US and territory hits (`us`, `pr`, `gu`, `vi`, `as`, `mp`) sorted first, upstream order kept within each group. Hits repeating an earlier display name are dropped (Nominatim returns one place as node, way, and relation). `accept-language=en` keeps display names in English. Top hit is used; the rest become "did you mean" links.
-- **Place name:** geocoded queries use the geocoder's display name. `lat,lon` and geolocation input skip the geocoder, so the header uses `/points` `relativeLocation` (city, state).
-- **Geolocation:** round to 3 decimals (about 100 m) before writing `?q=`, since the value lands in the URL, browser history, and logs.
+- **Geocode ranking:** one unrestricted Nominatim call (`limit=5`), US and territory hits (`us`, `pr`, `gu`, `vi`, `as`, `mp`) sorted first, upstream order kept within each group. Hits repeating an earlier display name are dropped (Nominatim returns one place as node, way, and relation). `accept-language=en` keeps display names in English. Top hit is used; the rest become "did you mean" links. Each link carries the hit's coordinates as `?q=`, so following it makes no geocoder call and cannot resolve to a different place.
+- **Place name:** geocoded queries use the geocoder's display name, split at its first comma into the heading and a detail line. `lat,lon` and geolocation input skip the geocoder, so the header uses `/points` `relativeLocation` (city, state).
+- **Geolocation:** round to 3 decimals (about 100 m) before writing `?q=`, since the value lands in the URL, browser history, and logs. The button is disabled until hydration, since a click before then would be dropped.
 - **3-day grouping:** walk the 12 h periods; each `isDaytime: true` period starts a new card and the following night period joins it. A leading night period ("Tonight", "Overnight") becomes an extra night-only card. Output is that card if present, then the first 3 day cards.
 - **Current conditions:** stations arrive nearest-first; use the first whose latest observation has a non-null temperature and a timestamp under 90 min old (try up to 3), else fall back to hourly period 0 and label it "forecast". Show the station name and observation time.
 - **Radar source:** inside the CONUS bounding box, use the WMS layer; otherwise render the RIDGE GIF for `radarStation`. If `radarStation` is null, show "no radar for this point".

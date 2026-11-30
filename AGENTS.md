@@ -43,11 +43,11 @@ Check Next 16.4 and MapLibre 6 APIs against current docs before writing code; do
 - Env is validated in `lib/env.ts` and read through `getEnv()`; `instrumentation.ts` calls it at startup, so a missing value stops the server. `NWS_USER_AGENT` and `NWS_API_KEY` are required and server-only. Real values live in `.env.local` and Vercel project env.
 - E2E upstream mocks are MSW handlers in `e2e/mocks/`, started inside the Next server by `instrumentation.ts` when `MOCK_UPSTREAM=1`. Unhandled requests fail (`onUnhandledFrame: 'error'`). MSW bypasses Next's `fetch` cache, so `fetch`-level caching cannot be asserted in E2E.
 - NWS data access is two layers: `fetch*(client, ...)` does the request and mapping and is what unit tests call; the exported `get*` wraps it in `'use cache: remote'`. Recorded upstream responses live in `e2e/mocks/fixtures/nws/`.
-- `app/probe` holds the diagnostics pages (milestone 0: cache stores, live NWS headers; milestone 2: `/probe/point`, the cached `getPoint`). They are served only on preview deployments, in development, and in E2E runs; delete them when milestone 3 lands the real page.
+- The per-IP rate limit is a Vercel Firewall rule, not code: path `/` with `q` present, 20 requests per 60 s per IP, then 429. There is no `proxy.ts`. Links to `/?q=` set `prefetch={false}`, so they do not spend the limit or upstream calls.
 
 ## Design
 
-- Each panel is a `Suspense` boundary with a skeleton plus an error boundary with retry. One panel failing must not affect the others.
+- Each panel is a `Suspense` boundary with a skeleton plus an error boundary with retry. One panel failing must not affect the others. Error boundaries come from `catchError` (`next/error`) and retry with `retry()`. Anything that depends on `?q=` sits in a boundary keyed by the query (`components/query-boundary.tsx`).
 - US customary units. Responsive layout. Dark mode.
 - Typeface: Avenir from the system font stack (`Avenir, "Avenir Next", "Segoe UI", system-ui, sans-serif`), with `"Avenir Next Condensed"` first for the large temperature. No webfont files, `next/font`, or font requests.
 - Accessibility: data-table alternative for the chart, alert severity not conveyed by color alone, text alternative for the radar.
