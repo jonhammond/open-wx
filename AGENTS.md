@@ -54,10 +54,11 @@ Check Next 16.4 and MapLibre 6 APIs against current docs before writing code; do
 
 - Each panel is a `Suspense` boundary with a skeleton plus an error boundary with retry. One panel failing must not affect the others. Error boundaries come from `catchError` (`next/error`) and retry with `retry()`. Anything that depends on `?q=` sits in a boundary keyed by the query (`components/query-boundary.tsx`).
 - US customary units. Responsive layout. Dark mode.
+- Layout shift: `<main>` is at least one screen tall (`globals.css`), so the footer in the prerendered shell starts below the first screen and streamed panels cannot push it in view. Skeletons reserve their panel's space. MapLibre loads only when the radar's box nears the viewport.
 - Typeface: Avenir from the system font stack (`Avenir, "Avenir Next", "Segoe UI", system-ui, sans-serif`), with `"Avenir Next Condensed"` first for the large temperature. No webfont files, `next/font`, or font requests.
 - Accessibility: data-table alternative for the chart, alert severity not conveyed by color alone, text alternative for the radar, a skip link to `#main` (every `<main>` carries that id).
 - Footer carries OpenStreetMap, OpenFreeMap / OpenMapTiles, and NOAA / NWS attribution and the "not an official NWS product" disclaimer.
-- Target: Lighthouse 95+ in all four categories on a `/?q=` result page.
+- Target: Lighthouse 95+ in all four categories on a `/?q=` result page, not counting the SEO `is-crawlable` audit, which fails there because `robots.ts` disallows `/?q=` on purpose.
 
 ## **Always:**
 

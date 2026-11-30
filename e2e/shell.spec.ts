@@ -1,3 +1,4 @@
+import { HOURLY_SLOW_LAT } from "./mocks/handlers";
 import { expect, test } from "./test";
 
 test("every response carries the security headers", async ({ request }) => {
@@ -81,3 +82,63 @@ for (const width of [320, 390, 768]) {
     expect(overflow).toBe(0);
   });
 }
+
+test("the footer starts below the first screen, where streamed content cannot shift it", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const top = await page
+    .locator("footer")
+    .evaluate((footer) => footer.getBoundingClientRect().top);
+  expect(top).toBeGreaterThanOrEqual(page.viewportSize()!.height);
+});
+
+test("panels streaming in on a phone shift the layout by less than 0.1", async ({
+  page,
+}, testInfo) => {
+  // Lighthouse's phone viewport. The hourly forecast answers after 3 s, so
+  // the page paints its shell and skeletons first and fills in over time.
+  await page.setViewportSize({ width: 412, height: 823 });
+  await page.addInitScript(() => {
+    const state = window as unknown as { cls: number };
+    state.cls = 0;
+    new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) {
+        const shift = entry as unknown as {
+          value: number;
+          hadRecentInput: boolean;
+        };
+        if (!shift.hadRecentInput) state.cls += shift.value;
+      }
+    }).observe({ type: "layout-shift", buffered: true });
+  });
+
+  await page.goto(`/?q=${HOURLY_SLOW_LAT},${-120 - testInfo.retry}`);
+  await expect(
+    page.getByRole("region", { name: "Next 72 hours" }).locator("tbody tr"),
+  ).not.toHaveCount(0);
+
+  const cls = await page.evaluate(
+    () => (window as unknown as { cls: number }).cls,
+  );
+  expect(cls).toBeLessThan(0.1);
+});
+
+test("the map script loads only once the radar nears the screen", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 412, height: 823 });
+  await page.goto("/?q=40.13,-95.13");
+  const radar = page.getByRole("region", { name: "Radar", exact: true });
+  await expect(radar).toContainText("Radar at");
+  // Settled: every panel is in and nothing is still loading, so a map that
+  // was going to load without a scroll would be here by now.
+  await expect(
+    page.getByRole("region", { name: "Next 72 hours" }).locator("tbody tr"),
+  ).not.toHaveCount(0);
+  await page.waitForLoadState("networkidle");
+  await expect(radar.locator("canvas")).toHaveCount(0);
+
+  await radar.scrollIntoViewIfNeeded();
+  await expect(radar.locator("canvas")).toHaveCount(1);
+});

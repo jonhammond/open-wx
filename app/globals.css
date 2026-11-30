@@ -82,6 +82,13 @@
     font-variant-numeric: tabular-nums;
   }
 
+  /* The prerendered shell is the header, a short skeleton, and the footer.
+     A full-screen <main> keeps the footer below the first screen, so content
+     streaming in cannot push it down in view (a layout shift). */
+  main {
+    min-height: 100svh;
+  }
+
   a {
     color: var(--accent);
     text-decoration-line: underline;

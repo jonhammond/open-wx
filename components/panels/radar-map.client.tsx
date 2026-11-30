@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { PanelNote } from "@/components/panel";
 import {
   frameLabel,
@@ -13,12 +13,15 @@ import {
 import { CAPABILITIES_URL, tileUrl } from "@/lib/radar/source";
 import { RadarLoop } from "./radar-loop";
 
-// MapLibre needs a browser and is the heaviest script on the page, so it
-// loads in its own chunk after hydration and is never server-rendered.
+// MapLibre needs a browser and is the heaviest script on the page, so it is
+// never server-rendered and its chunk is requested only once the map's box
+// comes within `NEAR_VIEWPORT` of the screen. On a phone the radar sits far
+// below the first screen, so the page loads and responds without it.
 const RadarCanvas = dynamic(() => import("./radar-canvas.client"), {
   ssr: false,
 });
 
+const NEAR_VIEWPORT = "200px";
 const POLL_MS = 60_000;
 const LOOKUP_TIMEOUT_MS = 8000;
 
@@ -69,16 +72,22 @@ function LiveMap({
   onFail,
 }: Omit<Props, "fallbackStation"> & { onFail: () => void }) {
   const frame = useNewestFrame();
+  const [box, near] = useNearViewport<HTMLDivElement>();
   return (
     <>
-      <div className="relative min-h-[380px] flex-1 overflow-hidden rounded-[10px] border border-line bg-map-land min-[1040px]:min-h-[440px]">
-        <RadarCanvas
-          lat={lat}
-          lon={lon}
-          tiles={frame && tileUrl(frame)}
-          label={`Radar map centered on ${place}`}
-          onFail={onFail}
-        />
+      <div
+        ref={box}
+        className="relative min-h-[380px] flex-1 overflow-hidden rounded-[10px] border border-line bg-map-land min-[1040px]:min-h-[440px]"
+      >
+        {near && (
+          <RadarCanvas
+            lat={lat}
+            lon={lon}
+            tiles={frame && tileUrl(frame)}
+            label={`Radar map centered on ${place}`}
+            onFail={onFail}
+          />
+        )}
         <p className={`${CHIP} top-3 left-3 grid px-3 py-2`}>
           <strong className="flex items-center gap-2 text-[0.9375rem] font-semibold">
             {frame?.pinned && !frame.delayed && (
@@ -115,6 +124,28 @@ function LiveMap({
       </div>
     </>
   );
+}
+
+/** A ref for an element, and whether it has yet come near the viewport. */
+function useNearViewport<T extends Element>() {
+  const ref = useRef<T>(null);
+  const [near, setNear] = useState(false);
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setNear(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: NEAR_VIEWPORT },
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, near] as const;
 }
 
 /** The newest frame's capture time, or null if the lookup fails in any way. */
