@@ -2,6 +2,7 @@
 
 import { RotateCw } from "lucide-react";
 import { catchError, type ErrorInfo } from "next/error";
+import Link from "next/link";
 import { useTransition } from "react";
 
 function RetryButton({ retry }: { retry: () => void }) {
@@ -49,6 +50,40 @@ function Fallback({ title }: { title: string }, { retry }: ErrorInfo) {
 
 /** `retry()` re-fetches the server-rendered children; a plain reset would not. */
 export const ErrorBoundary = catchError(Fallback);
+
+function ColumnFallback(
+  { title, removeHref }: { title: string; removeHref: string },
+  { retry }: ErrorInfo,
+) {
+  return (
+    <section role="alert" className="border-t border-line pt-5 pb-7">
+      <h2 className="text-[clamp(1.25rem,2.2vw,1.75rem)] leading-[1.15] font-bold text-balance">
+        {title}
+      </h2>
+      <p className="mt-3 mb-5 max-w-[60ch]">
+        A data source did not respond. This is usually brief. The other
+        location is unaffected.
+      </p>
+      <div className="flex flex-wrap items-center gap-5">
+        <RetryButton retry={retry} />
+        <Link
+          href={removeHref}
+          prefetch={false}
+          aria-label="Remove this location"
+          className="text-sm"
+        >
+          Remove
+        </Link>
+      </div>
+    </section>
+  );
+}
+
+/**
+ * One compare column's failure: an `h2`, since the page keeps its single
+ * `h1`, and a way out to the other location alone.
+ */
+export const ColumnErrorBoundary = catchError(ColumnFallback);
 
 function PanelFallback({ title }: { title: string }, { retry }: ErrorInfo) {
   return (

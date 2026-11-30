@@ -20,6 +20,39 @@ export function placeName(heading: PlaceHeading): string {
   return name.replace(/, United States$/, "");
 }
 
+/** Title and card for two places; the card stays A's. */
+export function comparisonMetadata({
+  a,
+  b,
+  q,
+  vs,
+  units,
+}: {
+  a: PlaceHeading;
+  b: PlaceHeading;
+  q: string;
+  vs: string;
+  units: Units;
+}): Metadata {
+  const nameA = placeName(a);
+  const nameB = placeName(b);
+  const title = `${nameA} vs ${nameB} weather`;
+  const description = `Current conditions, active alerts, and a 3-day forecast for ${nameA} and ${nameB}, side by side.`;
+  const base = locationMetadata({ heading: a, q, units });
+  return {
+    ...base,
+    title: `${title} | open-wx`,
+    description,
+    openGraph: {
+      ...base.openGraph,
+      title,
+      description,
+      url: locationHref({ q, units, vs }),
+    },
+    twitter: { ...base.twitter, title, description },
+  };
+}
+
 /** No live numbers: a crawler caches this text far longer than a forecast holds. */
 export function locationMetadata({
   heading,

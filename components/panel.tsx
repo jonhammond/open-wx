@@ -14,9 +14,12 @@ export function Panel({
   errorTitle,
   skeleton,
   children,
+  headingLevel = 2,
   ...naming
 }: Naming & {
   className?: string;
+  /** 3 inside a compare column, whose title is the `h2`. */
+  headingLevel?: 2 | 3;
   errorTitle: string;
   skeleton: ReactNode;
   children: ReactNode;
@@ -35,11 +38,15 @@ export function Panel({
     );
   }
   const headingId = `${naming.id}-heading`;
+  const Heading = headingLevel === 3 ? "h3" : "h2";
   return (
     <section className={layout} aria-labelledby={headingId}>
-      <h2 id={headingId} className="mb-3.5 text-sm font-semibold text-muted">
+      <Heading
+        id={headingId}
+        className="mb-3.5 text-sm font-semibold text-muted"
+      >
         {naming.title}
-      </h2>
+      </Heading>
       {body}
     </section>
   );
