@@ -33,11 +33,15 @@ describe("locationMetadata", () => {
     units: "si",
   });
 
-  it("builds the title and description from the place name", () => {
+  it("builds the title and the share descriptions from the place name", () => {
+    const description =
+      "Live radar, current conditions, active alerts, and a 3-day forecast for Denver, Colorado.";
     expect(meta.title).toBe("Denver, Colorado weather | open-wx");
-    expect(meta.description).toBe(
-      "Live radar, current conditions, active alerts, and a 3-day forecast for Denver, Colorado.",
-    );
+    expect(meta.openGraph?.description).toBe(description);
+    expect(meta.twitter?.description).toBe(description);
+  });
+  it("sets no description: the layout's hand-written tag is the only one", () => {
+    expect(meta.description).toBeUndefined();
   });
   it("restates the shallow-merged Open Graph fields", () => {
     expect(meta.openGraph).toMatchObject({
@@ -111,9 +115,11 @@ describe("comparisonMetadata", () => {
 
   it("names both places", () => {
     expect(meta.title).toBe("Denver, Colorado vs Buffalo, New York weather | open-wx");
-    expect(meta.description).toBe(
-      "Current conditions, active alerts, and a 3-day forecast for Denver, Colorado and Buffalo, New York, side by side.",
-    );
+    const description =
+      "Current conditions, active alerts, and a 3-day forecast for Denver, Colorado and Buffalo, New York, side by side.";
+    expect(meta.openGraph?.description).toBe(description);
+    expect(meta.twitter?.description).toBe(description);
+    expect(meta.description).toBeUndefined();
   });
   it("keeps vs in the URL and the card on the first place", () => {
     expect(meta.openGraph).toMatchObject({

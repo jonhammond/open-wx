@@ -113,6 +113,15 @@ describe("parseRecent", () => {
     ).toEqual([]);
   });
 
+  it("rejects a non-object entry and drops keys it does not know", () => {
+    expect(parseRecent('[null]')).toEqual([]);
+    expect(parseRecent('["a"]')).toEqual([]);
+    expect(parseRecent('[{"q":"a","title":"a","detail":7}]')).toEqual([]);
+    expect(
+      parseRecent('[{"q":"a","title":"a","detail":null,"extra":1}]'),
+    ).toEqual([{ q: "a", title: "a", detail: null }]);
+  });
+
   it("caps an over-long list", () => {
     const list = Array.from({ length: 9 }, (_, i) => e(i));
     expect(parseRecent(JSON.stringify(list))).toEqual(list.slice(0, RECENT_MAX));

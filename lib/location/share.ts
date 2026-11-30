@@ -42,7 +42,6 @@ export function comparisonMetadata({
   return {
     ...base,
     title: `${title} | open-wx`,
-    description,
     openGraph: {
       ...base.openGraph,
       title,
@@ -53,7 +52,11 @@ export function comparisonMetadata({
   };
 }
 
-/** No live numbers: a crawler caches this text far longer than a forecast holds. */
+/**
+ * No live numbers: a crawler caches this text far longer than a forecast holds.
+ * No top-level `description`: the layout writes that tag by hand, and one here
+ * would be a second tag.
+ */
 export function locationMetadata({
   heading,
   q,
@@ -69,7 +72,6 @@ export function locationMetadata({
   const image = ogImagePath(q);
   return {
     title: `${title} | open-wx`,
-    description,
     // Metadata merges shallowly, so the layout's type and siteName are restated.
     openGraph: {
       type: "website",
