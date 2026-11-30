@@ -22,7 +22,7 @@ function period(overrides: Partial<HourlyPeriod>): HourlyPeriod {
 
 describe("toHourPoints", () => {
   it("labels each hour in the location's zone", () => {
-    const [first, second] = toHourPoints(recorded, "America/New_York");
+    const [first, second] = toHourPoints(recorded, "America/New_York", "us");
     expect(first).toEqual({
       label: "Sun 6 PM",
       hour: "6 PM",
@@ -35,7 +35,7 @@ describe("toHourPoints", () => {
     expect(second.label).toBe("Sun 7 PM");
 
     // The same instants for a viewer of a Honolulu location.
-    expect(toHourPoints(recorded, "Pacific/Honolulu")[0]).toMatchObject({
+    expect(toHourPoints(recorded, "Pacific/Honolulu", "us")[0]).toMatchObject({
       label: "Sun 1 PM",
       clock: 13,
     });
@@ -53,9 +53,19 @@ describe("toHourPoints", () => {
         }),
       ],
       "America/New_York",
+      "us",
     );
     expect(point.temp).toBe(40);
     expect(point.pop).toBe(13);
+  });
+
+  it("rounds to whole degrees Celsius for metric", () => {
+    const [point] = toHourPoints(
+      [period({ temperature: { unitCode: "wmoUnit:degF", value: 50 } })],
+      "America/New_York",
+      "si",
+    );
+    expect(point.temp).toBe(10);
   });
 
   it("keeps missing readings as null", () => {
@@ -67,13 +77,14 @@ describe("toHourPoints", () => {
         }),
       ],
       "America/New_York",
+      "us",
     );
     expect(point.temp).toBeNull();
     expect(point.pop).toBeNull();
   });
 
   it("marks midnight in the location's zone", () => {
-    const [point] = toHourPoints([period({})], "America/New_York");
+    const [point] = toHourPoints([period({})], "America/New_York", "us");
     expect(point).toMatchObject({ label: "Mon 12 AM", clock: 0, night: true });
   });
 });
@@ -147,7 +158,7 @@ describe("summarizeHourly", () => {
 
   it("summarizes the recorded forecast", () => {
     expect(
-      summarizeHourly(toHourPoints(recorded.slice(0, 72), "America/New_York")),
+      summarizeHourly(toHourPoints(recorded.slice(0, 72), "America/New_York", "us")),
     ).toMatch(/^Coldest \w{3} \d+ [AP]M at \d+°, warmest \w{3} \d+ [AP]M at \d+°\./);
   });
 });

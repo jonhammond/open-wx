@@ -4,8 +4,9 @@ import { LocateFixed, Search } from "lucide-react";
 import Form from "next/form";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState, useSyncExternalStore } from "react";
-import { geolocationQuery, queryHref } from "@/lib/location/display";
+import { geolocationQuery, locationHref } from "@/lib/location/display";
 import { MAX_QUERY_LENGTH } from "@/lib/location/parse";
+import { parseUnits, type Units } from "@/lib/units";
 
 type LocateState = "idle" | "locating" | "denied" | "unavailable";
 
@@ -22,20 +23,25 @@ const LOCATE_MESSAGE: Partial<Record<LocateState, string>> = {
  */
 export function SearchForm() {
   return (
-    <Suspense fallback={<SearchFields query="" />}>
+    <Suspense fallback={<SearchFields query="" units="us" />}>
       <SearchFieldsFromUrl />
     </Suspense>
   );
 }
 
 function SearchFieldsFromUrl() {
-  const query = useSearchParams().get("q") ?? "";
-  return <SearchFields query={query} />;
+  const params = useSearchParams();
+  return (
+    <SearchFields
+      query={params.get("q") ?? ""}
+      units={parseUnits(params.get("units") ?? undefined)}
+    />
+  );
 }
 
 const subscribeToNothing = () => () => {};
 
-function SearchFields({ query }: { query: string }) {
+function SearchFields({ query, units }: { query: string; units: Units }) {
   const router = useRouter();
   // False in the server render and until hydration. The location button needs
   // its click handler, so it stays disabled until then instead of ignoring
@@ -57,7 +63,10 @@ function SearchFields({ query }: { query: string }) {
       ({ coords }) => {
         setLocate("idle");
         router.push(
-          queryHref(geolocationQuery(coords.latitude, coords.longitude)),
+          locationHref({
+            q: geolocationQuery(coords.latitude, coords.longitude),
+            units,
+          }),
         );
       },
       (error) =>
@@ -96,6 +105,7 @@ function SearchFields({ query }: { query: string }) {
           className="h-11 w-full rounded-lg border border-line bg-surface pr-3 pl-10 placeholder:text-muted"
         />
       </label>
+      {units === "si" && <input type="hidden" name="units" value="si" />}
       <button type="submit" className="btn btn-primary">
         Search
       </button>

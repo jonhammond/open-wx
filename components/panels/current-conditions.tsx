@@ -17,26 +17,26 @@ import { formatDayClock, formatDayHour, zoneAbbreviation } from "@/lib/time";
 import {
   compass,
   degrees,
-  fahrenheit,
-  inchesOfMercury,
-  miles,
-  mph,
   percent,
+  unitSystem,
   windText,
+  type Units,
 } from "@/lib/units";
 
 export async function CurrentConditions({
   grid,
   timeZone,
+  units,
 }: {
   grid: Grid;
   timeZone: string;
+  units: Units;
 }) {
   // "Recent" is measured against the clock at request time.
   await connection();
   const stations = await getStations(grid);
   const picked = await pickObservation(stations, getLatestObservation, Date.now);
-  if (picked) return <Observed {...picked} timeZone={timeZone} />;
+  if (picked) return <Observed {...picked} timeZone={timeZone} units={units} />;
 
   // No station has a recent reading: show this hour's forecast, labeled as one.
   const { periods } = await getHourlyForecast(grid);
@@ -45,32 +45,41 @@ export async function CurrentConditions({
       <PanelNote>Current conditions are not available for this location.</PanelNote>
     );
   }
-  return <Forecasted period={periods[0]} timeZone={timeZone} />;
+  return <Forecasted period={periods[0]} timeZone={timeZone} units={units} />;
 }
 
 function Observed({
   station,
   observation,
   timeZone,
+  units,
 }: {
   station: Station;
   observation: Observation;
   timeZone: string;
+  units: Units;
 }) {
-  const felt = feelsLike(observation);
-  const speed = mph(observation.windSpeed);
-  const gust = mph(observation.windGust);
+  const system = unitSystem(units);
+  // `feelsLike` works in °F; the reading is converted for display.
+  const feltF = feelsLike(observation);
+  const felt =
+    feltF === null
+      ? null
+      : system.temperature({ unitCode: "wmoUnit:degF", value: feltF });
+  const speed = system.speed(observation.windSpeed);
+  const gust = system.speed(observation.windGust);
   const direction = degrees(observation.windDirection);
-  const visibility = miles(observation.visibility);
+  const visibility = system.distance(observation.visibility);
   const humidity = percent(observation.relativeHumidity);
-  const dewPoint = fahrenheit(observation.dewpoint);
-  const pressure = inchesOfMercury(observation.barometricPressure);
+  const dewPoint = system.temperature(observation.dewpoint);
+  const pressure = system.pressure(observation.barometricPressure);
   const calm = speed !== null && Math.round(speed) === 0;
 
   return (
     <>
       <Headline
-        temperature={fahrenheit(observation.temperature)}
+        temperature={system.temperature(observation.temperature)}
+        unit={system.labels.temperature}
         text={observation.textDescription}
         icon={observation.icon}
         night={isNightIcon(observation.icon)}
@@ -84,7 +93,7 @@ function Observed({
               <span className="whitespace-nowrap">
                 {calm
                   ? "Calm"
-                  : `${direction === null ? "" : `${compass(direction)} `}${Math.round(speed)} mph`}
+                  : `${direction === null ? "" : `${compass(direction)} `}${Math.round(speed)} ${system.labels.speed}`}
                 {gust !== null && (
                   <small className="block text-sm font-normal text-muted">
                     gusts {Math.round(gust)}
@@ -97,15 +106,17 @@ function Observed({
         {visibility !== null && (
           <Stat label="Visibility">
             {visibility < 10 ? Number(visibility.toFixed(1)) : Math.round(visibility)}{" "}
-            mi
+            {system.labels.distance}
           </Stat>
         )}
         {humidity !== null && <Stat label="Humidity">{Math.round(humidity)}%</Stat>}
         {dewPoint !== null && <Stat label="Dew point">{Math.round(dewPoint)}°</Stat>}
         {pressure !== null && (
           <Stat label="Pressure">
-            {pressure.toFixed(2)}{" "}
-            <small className="text-sm font-normal text-muted">inHg</small>
+            {pressure.toFixed(system.pressureDecimals)}{" "}
+            <small className="text-sm font-normal text-muted">
+              {system.labels.pressure}
+            </small>
           </Stat>
         )}
       </dl>
@@ -120,16 +131,20 @@ function Observed({
 function Forecasted({
   period,
   timeZone,
+  units,
 }: {
   period: HourlyPeriod;
   timeZone: string;
+  units: Units;
 }) {
-  const wind = windText(period.windDirection, period.windSpeed);
+  const system = unitSystem(units);
+  const wind = windText(period.windDirection, period.windSpeed, units);
   const chance = percent(period.probabilityOfPrecipitation);
   return (
     <>
       <Headline
-        temperature={fahrenheit(period.temperature)}
+        temperature={system.temperature(period.temperature)}
+        unit={system.labels.temperature}
         text={period.shortForecast}
         icon={period.icon}
         night={!period.isDaytime}
@@ -152,12 +167,14 @@ function Forecasted({
 
 function Headline({
   temperature,
+  unit,
   text,
   icon,
   night,
   detail,
 }: {
   temperature: number | null;
+  unit: string;
   text: string | null;
   icon: string | null;
   night: boolean;
@@ -168,7 +185,7 @@ function Headline({
       <p className="font-display text-[clamp(7rem,17vw,10.5rem)] leading-[0.78] font-bold tracking-[-0.02em]">
         {temperature === null ? "--" : Math.round(temperature)}
         <span className="relative -top-[0.12em] ml-[0.08em] align-top text-[0.28em] font-semibold tracking-normal text-muted">
-          °F
+          {unit}
         </span>
       </p>
       <p className="grid gap-0.5 pb-1">

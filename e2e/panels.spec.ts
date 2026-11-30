@@ -218,3 +218,69 @@ test("a marine point has alerts but no forecast panels", async ({ page }) => {
   await expect(now(page)).toHaveCount(0);
   await expect(hourly(page)).toHaveCount(0);
 });
+
+test.describe("units", () => {
+  const link = (page: Page, name: string) =>
+    page.getByRole("group", { name: "Units" }).getByRole("link", { name });
+
+  test("units=si shows metric values and labels", async ({ page }) => {
+    await page.goto("/?q=40.01,-95.01&units=si");
+
+    await expect(now(page)).toContainText("9°C");
+    await expect(now(page)).toContainText("Feels like 7°");
+    const stat = (label: string) =>
+      now(page)
+        .locator("div")
+        .filter({ has: page.getByText(label, { exact: true }) })
+        .locator("dd");
+    await expect(stat("Wind")).toHaveText("ESE 11 km/h");
+    await expect(stat("Visibility")).toHaveText("16 km");
+    await expect(stat("Dew point")).toHaveText("3°");
+    await expect(stat("Pressure")).toHaveText("1008 hPa");
+
+    const rows = days(page).getByRole("listitem");
+    await expect(rows.nth(0)).toContainText("Low 6°");
+    await expect(rows.nth(0)).toContainText("High 11°");
+    await expect(rows.nth(0)).toContainText("Wind SE 8 km/h.");
+    await expect(rows.nth(1)).toContainText("Wind NW 14 to 29 km/h.");
+
+    await expect(hourly(page).getByText("Temperature, °C")).toBeVisible();
+    await hourly(page).getByText("Show the hourly data as a table").click();
+    await expect(tableRows(page).first()).toHaveText("Sun 5 PM9°43%");
+  });
+
+  test("the toggle switches both ways and marks the active unit", async ({
+    page,
+  }) => {
+    await page.goto("/?q=40.01,-95.01");
+    await expect(link(page, "°F")).toHaveAttribute("aria-current", "true");
+    await expect(link(page, "°C")).not.toHaveAttribute("aria-current", "true");
+
+    await link(page, "°C").click();
+    await expect(page).toHaveURL(/units=si/);
+    await expect(now(page)).toContainText("9°C");
+    await expect(link(page, "°C")).toHaveAttribute("aria-current", "true");
+
+    await link(page, "°F").click();
+    await expect(page).not.toHaveURL(/units=/);
+    await expect(now(page)).toContainText("48°F");
+  });
+
+  test("a search from a metric page keeps units=si", async ({ page }) => {
+    await page.goto("/?q=40.01,-95.01&units=si");
+    // The static shell holds a form with an empty field and no units. The
+    // streamed form, which carries both, replaces it; until then the page has
+    // two forms, so wait for the visible field to show the query.
+    const field = page.getByRole("searchbox", { name: "Location" });
+    await expect(field).toHaveValue("40.01,-95.01");
+    await field.fill("39.5,-95.5");
+    await page.getByRole("button", { name: "Search" }).click();
+    await expect(page).toHaveURL(/units=si/);
+    await expect(now(page)).toContainText("°C");
+  });
+
+  test("any other units value behaves as the default", async ({ page }) => {
+    await page.goto("/?q=40.01,-95.01&units=SI");
+    await expect(now(page)).toContainText("48°F");
+  });
+});

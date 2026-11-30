@@ -34,7 +34,7 @@ Check Next 16.4 and MapLibre 6 APIs against current docs before writing code; do
 
 ## Core
 
-- Location state is the single `?q=` URL param. No client-side location state.
+- Location state is the `?q=` URL param plus an optional `?units=si`. No client-side location state. Conversion to metric happens at render (`lib/units.ts`), never in the cached NWS functions.
 - Data access lives in `lib/`. NWS functions use `'use cache: remote'` with `cacheLife` (the default `'use cache'` store is per-instance memory). The geocoder wraps fetch plus schema parse in `unstable_cache` (30 d) because remote entries are dropped on every deploy. Cache only successful upstream responses.
 - Every upstream call goes through the client wrapper: User-Agent and `API-Key` headers, 8 s timeout, one retry on 5xx or timeout.
 - Upstream responses are parsed with Zod schemas before use.
@@ -53,7 +53,7 @@ Check Next 16.4 and MapLibre 6 APIs against current docs before writing code; do
 ## Design
 
 - Each panel is a `Suspense` boundary with a skeleton plus an error boundary with retry. One panel failing must not affect the others. Error boundaries come from `catchError` (`next/error`) and retry with `retry()`. Anything that depends on `?q=` sits in a boundary keyed by the query (`components/query-boundary.tsx`).
-- US customary units. Responsive layout. Dark mode.
+- US customary units by default, metric with `?units=si`. Responsive layout. Dark mode.
 - Layout shift: `<main>` is at least one screen tall (`globals.css`), so the footer in the prerendered shell starts below the first screen and streamed panels cannot push it in view. Skeletons reserve their panel's space. MapLibre loads only when the radar's box nears the viewport.
 - Typeface: Avenir from the system font stack (`Avenir, "Avenir Next", "Segoe UI", system-ui, sans-serif`), with `"Avenir Next Condensed"` first for the large temperature. No webfont files, `next/font`, or font requests.
 - Accessibility: data-table alternative for the chart, alert severity not conveyed by color alone, text alternative for the radar, a skip link to `#main` (every `<main>` carries that id).

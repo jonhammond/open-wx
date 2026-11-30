@@ -1,3 +1,5 @@
+import type { Units } from "@/lib/units";
+
 /** `+ 0` turns -0 into 0, which would otherwise print as "-0". */
 const round = (value: number, decimals: number) =>
   Number(value.toFixed(decimals)) + 0;
@@ -53,7 +55,21 @@ export function shortenQuery(q: string | string[] | undefined): string {
     : text;
 }
 
-/** The page URL for a `?q=` value. */
-export function queryHref(q: string): string {
-  return `/?q=${encodeURIComponent(q)}`;
+/**
+ * The page URL for a location. `units: "us"` is the default and is omitted;
+ * `vs` is an optional second location, omitted when empty.
+ */
+export function locationHref({
+  q,
+  units = "us",
+  vs,
+}: {
+  q: string;
+  units?: Units;
+  vs?: string;
+}): string {
+  let href = `/?q=${encodeURIComponent(q)}`;
+  if (units === "si") href += "&units=si";
+  if (vs) href += `&vs=${encodeURIComponent(vs)}`;
+  return href;
 }

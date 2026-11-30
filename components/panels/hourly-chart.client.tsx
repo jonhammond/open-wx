@@ -17,6 +17,7 @@ import {
   type XAxisTickContentProps,
 } from "recharts";
 import type { HourPoint } from "@/lib/forecast/hourly";
+import { unitSystem, type Units } from "@/lib/units";
 
 // Two plots on one time axis instead of one plot with two y-axes. Both use
 // the same margins and y-axis width, so their hours line up.
@@ -24,7 +25,6 @@ const SYNC_ID = "hourly";
 const MARGIN = { top: 22, right: 12, bottom: 0, left: 0 };
 const Y_AXIS_WIDTH = 44;
 const AXIS_TEXT = { fill: "var(--muted)", fontSize: 12 };
-const FREEZING = 32;
 
 const NARROW = "(max-width: 640px)";
 
@@ -60,12 +60,13 @@ function nightSpans(points: HourPoint[]): [string, string][] {
   return spans;
 }
 
-/** A temperature axis in steps of 10°, with room above and below the line. */
-function temperatureAxis(temps: number[]) {
-  const low = Math.floor((Math.min(...temps) - 4) / 10) * 10;
-  const high = Math.ceil((Math.max(...temps) + 4) / 10) * 10;
+/** A temperature axis in steps of `step` degrees, with room above and below the line. */
+function temperatureAxis(temps: number[], step: number) {
+  const pad = step * 0.4;
+  const low = Math.floor((Math.min(...temps) - pad) / step) * step;
+  const high = Math.ceil((Math.max(...temps) + pad) / step) * step;
   const ticks: number[] = [];
-  for (let value = low; value <= high; value += 10) ticks.push(value);
+  for (let value = low; value <= high; value += step) ticks.push(value);
   return { low, high, ticks };
 }
 
@@ -99,7 +100,14 @@ const NoTooltip = () => null;
  * Every label arrives formatted in the location's zone; nothing here reads a
  * clock or a time zone.
  */
-export function HourlyChartClient({ points }: { points: HourPoint[] }) {
+export function HourlyChartClient({
+  points,
+  units,
+}: {
+  points: HourPoint[];
+  units: Units;
+}) {
+  const { freezing, axisStep, labels } = unitSystem(units);
   const narrow = useNarrow();
   const every = narrow ? 12 : 6;
   const byLabel = new Map(points.map((point) => [point.label, point]));
@@ -127,7 +135,8 @@ export function HourlyChartClient({ points }: { points: HourPoint[] }) {
     (point): point is HourPoint & { temp: number } => point.temp !== null,
   );
   const axis = temperatureAxis(
-    measured.length > 0 ? measured.map((point) => point.temp) : [FREEZING],
+    measured.length > 0 ? measured.map((point) => point.temp) : [freezing],
+    axisStep,
   );
   const coldest = measured.reduce<(typeof measured)[number] | null>(
     (low, point) => (low === null || point.temp < low.temp ? point : low),
@@ -199,7 +208,7 @@ export function HourlyChartClient({ points }: { points: HourPoint[] }) {
 
   return (
     <div>
-      <p className="text-[0.8125rem] font-semibold">Temperature, °F</p>
+      <p className="text-[0.8125rem] font-semibold">Temperature, {labels.temperature}</p>
       <LineChart
         responsive
         data={points}
@@ -220,13 +229,13 @@ export function HourlyChartClient({ points }: { points: HourPoint[] }) {
           axisLine={false}
           tickLine={false}
         />
-        {axis.low < FREEZING && FREEZING < axis.high && (
+        {axis.low < freezing && freezing < axis.high && (
           <ReferenceLine
-            y={FREEZING}
+            y={freezing}
             stroke="var(--muted)"
             strokeDasharray="3 4"
             label={{
-              value: "Freezing, 32°",
+              value: `Freezing, ${freezing}°`,
               position: "insideTopRight",
               ...AXIS_TEXT,
             }}

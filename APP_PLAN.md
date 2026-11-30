@@ -42,7 +42,7 @@ All are my calls unless marked. Change any before the build starts.
 | Cache store | Chosen in milestone 0: `'use cache: remote'` for NWS data; `unstable_cache` around the geocoder's fetch and schema parse | The default `'use cache'` store is per-instance memory. `'use cache: remote'` is shared across instances, but its keys include the deployment ID, so every deploy starts empty. That is fine for lifetimes of a day or less and not for the 30 d geocode cache. The Next docs name `unstable_cache` as the store for non-`fetch` results that must persist across deploys; wrapping fetch plus parse means only a validated result is stored |
 | Abuse control | `robots.ts` disallows `/?q=`; per-IP rate limit in MVP. Milestone 0 confirmed a Vercel WAF rate-limit rule is available on Hobby (1 rule per project, fixed window of 10 s to 10 min, keyed by IP or JA4, 1M allowed requests included); milestone 3 chose that rule over `proxy.ts`, whose in-memory counter is per instance: path `/` with `q` present, 20 requests per 60 s per IP, then 429. The rule lives in the project's Firewall config, since `vercel.json` accepts only `deny` and `challenge` actions | Every unique query costs one Nominatim call and about six NWS calls under this app's User-Agent |
 | Typeface | Avenir (yours), from the system font stack with no webfont (mine) | Avenir ships with macOS and iOS. It is a commercial typeface, so serving it as a webfont needs a paid license. Other platforms get the fallback sans |
-| Units | US customary only in MVP | Toggle is a stretch item |
+| Units | US customary by default; metric with `?units=si` | The choice lives in the URL only. Conversion happens at render, so each location keeps one cache entry |
 | Hosting | Vercel Hobby, served at `https://open-wx.jonhammond.org` (yours) | $0, native Next.js 16 support, no adapter or storage to provision |
 | Package manager | npm | Already installed (11.19) |
 
@@ -91,7 +91,6 @@ All are my calls unless marked. Change any before the build starts.
 
 **Stretch**
 - Radar animation loop (frames from the WMS time dimension; reuses the MVP `GetCapabilities` parser)
-- °F/°C toggle (`?units=`)
 - Recent locations in `localStorage`
 - Compare two locations side by side
 - Census fallback geocoder; non-CONUS MRMS mosaics
@@ -272,8 +271,9 @@ Commit `.env.example` only. Startup fails fast if `NWS_USER_AGENT` or `NWS_API_K
 | 5 | Radar map + GIF fallback + frame-time lookup and refresh | Radar renders for a CONUS and a non-CONUS location; the label matches the `TIME` in the tile requests and advances when NOAA publishes a frame; with `GetCapabilities` blocked, the map still renders with the "Latest radar" label |
 | 6 | Responsive, dark mode, metadata, security headers, accessibility pass (data-table alternative for the chart, alert severity not conveyed by color alone, text alternative for the radar) | Lighthouse 95+ in all four categories on a `/?q=` result page, not counting the SEO `is-crawlable` audit: `robots.ts` disallows `/?q=` on purpose (section 2, abuse control), so that audit fails there and SEO reads 66 (measured in milestone 6); no CSP violations in the console |
 | 7 | E2E against MSW fixtures, README (screenshot, decisions and trade-offs, Lighthouse), deploy to Vercel, attach custom domain | `https://open-wx.jonhammond.org` serves the app over TLS; URL at top of README |
+| 8 | Units toggle: `?units=si` shows °C, km/h, km and hPa; a `°F` / `°C` control in the location header; search and example links keep the choice | `/?q=Denver, CO&units=si` renders metric values and labels; a search from a metric page stays metric; with no `units` param the output is unchanged |
 
-Estimate: 2 to 3 days for milestones 0-7.
+Estimate: 2 to 3 days for milestones 0-7; milestone 8 is a day or less.
 
 ## 9. Testing
 

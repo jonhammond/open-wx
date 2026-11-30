@@ -4,7 +4,7 @@ import {
   coordinateQuery,
   geolocationQuery,
   placeHeading,
-  queryHref,
+  locationHref,
   shortenQuery,
 } from "./display";
 import { parseQuery } from "./parse";
@@ -108,9 +108,21 @@ describe("shortenQuery", () => {
   });
 });
 
-describe("queryHref", () => {
+describe("locationHref", () => {
   it("encodes the value into ?q=", () => {
-    expect(queryHref("Buffalo, NY")).toBe("/?q=Buffalo%2C%20NY");
-    expect(queryHref("a&b=c#d")).toBe("/?q=a%26b%3Dc%23d");
+    expect(locationHref({ q: "Buffalo, NY" })).toBe("/?q=Buffalo%2C%20NY");
+    expect(locationHref({ q: "a&b=c#d" })).toBe("/?q=a%26b%3Dc%23d");
+  });
+  it("omits units for us and adds units=si for metric", () => {
+    expect(locationHref({ q: "Denver", units: "us" })).toBe("/?q=Denver");
+    expect(locationHref({ q: "Denver", units: "si" })).toBe(
+      "/?q=Denver&units=si",
+    );
+  });
+  it("adds vs only when present", () => {
+    expect(locationHref({ q: "A", units: "si", vs: "B C" })).toBe(
+      "/?q=A&units=si&vs=B%20C",
+    );
+    expect(locationHref({ q: "A", vs: "" })).toBe("/?q=A");
   });
 });
