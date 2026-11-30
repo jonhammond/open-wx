@@ -46,6 +46,14 @@ const COVERED = ["us", "pr", "gu", "vi", "as", "mp"];
 
 const GEOCODE_CACHE_SECONDS = 60 * 60 * 24 * 30;
 
+/**
+ * Part of every geocode cache key. Cached places outlive deploys, so raise
+ * this when a geocoder's output changes (a name format, the ranking, the
+ * rounding): the old entries are then never read again. A test in
+ * `geocode.test.ts` fails when the recorded output changes without it.
+ */
+export const GEOCODE_CACHE_VERSION = 1;
+
 const coordinate = (limit: number) =>
   z
     .string()
@@ -181,17 +189,19 @@ export function createNominatimGeocoder({
  *
  * `unstable_cache` puts the callback's source text in the key, and minified
  * source changes between builds. A bound function's text is always
- * `function () { [native code] }`, so the key is `keyPart` plus the query and
- * survives every deploy. The cost: two caches need different `keyPart`s, and a
- * change to what a geocoder returns needs a new `keyPart` to drop old entries.
+ * `function () { [native code] }`, so the key is `name`, the version, and the
+ * query, and it survives every deploy. The cost: two caches need different
+ * `name`s, and only a `GEOCODE_CACHE_VERSION` bump drops old entries.
  */
 export function withGeocodeCache(
   geocoder: Geocoder,
-  keyPart = "geocode",
+  name = "geocode",
 ): Geocoder {
-  const cached = unstable_cache(lookUp.bind(null, geocoder), [keyPart], {
-    revalidate: GEOCODE_CACHE_SECONDS,
-  });
+  const cached = unstable_cache(
+    lookUp.bind(null, geocoder),
+    [`${name}-v${GEOCODE_CACHE_VERSION}`],
+    { revalidate: GEOCODE_CACHE_SECONDS },
+  );
   return { geocode: (query) => cached(query.kind, query.value) };
 }
 

@@ -10,8 +10,10 @@ import {
 } from "vitest";
 import { delay, http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
+import { createCensusGeocoder } from "./census";
 import {
   createNominatimGeocoder,
+  GEOCODE_CACHE_VERSION,
   GeocodeError,
   getGeocoder,
   isStreetAddress,
@@ -516,8 +518,79 @@ describe("withGeocodeCache", () => {
     await cached.geocode(text("buffalo"));
 
     expect([...store.keys()]).toEqual([
-      'function () { [native code] }-geocode-["text","buffalo"]',
+      `function () { [native code] }-geocode-v${GEOCODE_CACHE_VERSION}-["text","buffalo"]`,
     ]);
+  });
+
+  /**
+   * Cached places outlive deploys, so a change to what the geocoders return
+   * reaches already-searched addresses only if the version is bumped. If this
+   * fails: update the expected value AND raise GEOCODE_CACHE_VERSION.
+   */
+  it("stores places in the format recorded for this GEOCODE_CACHE_VERSION", async () => {
+    nominatim(
+      json([
+        {
+          lat: "40.7621491",
+          lon: "-73.9681571",
+          display_name:
+            "731, Lexington Avenue, Manhattan, New York, 10022, United States",
+          address: { house_number: "731", country_code: "us" },
+        },
+        buffalo,
+      ]),
+    );
+    server.use(
+      http.get(
+        "https://geocoding.geo.census.gov/geocoder/locations/onelineaddress",
+        () =>
+          HttpResponse.json({
+            result: {
+              addressMatches: [
+                {
+                  matchedAddress: "2150 E 104TH AVE, THORNTON, CO, 80233",
+                  coordinates: { x: -104.962926021625, y: 39.884922337201 },
+                },
+              ],
+            },
+          }),
+      ),
+    );
+    const query = text("731 lexington ave, new york, ny");
+
+    expect({
+      version: GEOCODE_CACHE_VERSION,
+      nominatim: await geocoder.geocode(query),
+      census: await createCensusGeocoder({ userAgent: USER_AGENT }).geocode(
+        query,
+      ),
+    }).toEqual({
+      version: 1,
+      nominatim: {
+        status: "ok",
+        place: {
+          lat: 40.7621,
+          lon: -73.9682,
+          name: "731 Lexington Avenue, Manhattan, New York, 10022, United States",
+        },
+        alternatives: [
+          {
+            lat: 42.8867,
+            lon: -78.8784,
+            name: "Buffalo, Erie County, New York, United States",
+          },
+        ],
+      },
+      census: {
+        status: "ok",
+        place: {
+          lat: 39.8849,
+          lon: -104.9629,
+          name: "2150 E 104th Ave, Thornton, CO, 80233",
+        },
+        alternatives: [],
+      },
+    });
   });
 
   it("caches a genuine empty result", async () => {
