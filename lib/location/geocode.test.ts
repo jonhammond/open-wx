@@ -14,7 +14,11 @@ import {
   createNominatimGeocoder,
   GeocodeError,
   getGeocoder,
+  isStreetAddress,
+  withFallback,
   withGeocodeCache,
+  type Geocoder,
+  type GeocodeResult,
 } from "./geocode";
 
 const SEARCH_URL = "https://nominatim.openstreetmap.org/search";
@@ -61,6 +65,7 @@ const geocoder = createNominatimGeocoder({
   userAgent: USER_AGENT,
   timeoutMs: 50,
   retryDelayMs: 0,
+  spacingMs: 0,
 });
 
 const text = (value: string) => ({ kind: "text", value }) as const;
@@ -278,6 +283,7 @@ describe("Nominatim geocoder", () => {
       const spaced = createNominatimGeocoder({
         userAgent: USER_AGENT,
         retryDelayMs: 60,
+        spacingMs: 0,
       });
       const times: number[] = [];
       nominatim(
@@ -486,5 +492,191 @@ describe("getGeocoder", () => {
     );
     expect(requests[0].headers.has("api-key")).toBe(false);
     expect(store.size).toBe(1);
+  });
+});
+
+describe("isStreetAddress", () => {
+  it.each([
+    ["1600 pennsylvania ave nw, washington, dc", true],
+    ["12 main", true],
+    ["buffalo, ny", false],
+    ["1600", false],
+    ["221b baker st", false],
+  ])("%s -> %s", (value, expected) => {
+    expect(isStreetAddress(text(value))).toBe(expected);
+  });
+
+  it("rejects ZIP queries", () => {
+    expect(isStreetAddress(zip("80202"))).toBe(false);
+  });
+});
+
+describe("withFallback", () => {
+  const ok: GeocodeResult = {
+    status: "ok",
+    place: { lat: 1, lon: 2, name: "Found" },
+    alternatives: [],
+  };
+  const miss: GeocodeResult = { status: "no-match" };
+  const stub = (outcome: GeocodeResult | Error) => {
+    const geocode = vi.fn(async () => {
+      if (outcome instanceof Error) throw outcome;
+      return outcome;
+    });
+    return { geocode } satisfies Geocoder;
+  };
+  const always = () => true;
+  const query = text("1 main st");
+
+  it("returns the primary result without asking the fallback", async () => {
+    const fallback = stub(ok);
+    expect(
+      await withFallback(stub(miss), fallback, () => false).geocode(query),
+    ).toEqual(miss);
+    const primary = stub(ok);
+    expect(await withFallback(primary, fallback, always).geocode(query)).toBe(
+      ok,
+    );
+    expect(fallback.geocode).not.toHaveBeenCalled();
+  });
+
+  it("asks the fallback when the primary has no match", async () => {
+    expect(
+      await withFallback(stub(miss), stub(ok), always).geocode(query),
+    ).toBe(ok);
+  });
+
+  it("returns the fallback's no-match when the primary confirmed a miss", async () => {
+    expect(
+      await withFallback(stub(miss), stub(miss), always).geocode(query),
+    ).toBe(miss);
+  });
+
+  it("asks the fallback when the primary throws, only if eligible", async () => {
+    const failure = new GeocodeError("primary down");
+    expect(
+      await withFallback(stub(failure), stub(ok), always).geocode(query),
+    ).toBe(ok);
+    const fallback = stub(ok);
+    await expect(
+      withFallback(stub(failure), fallback, () => false).geocode(query),
+    ).rejects.toBe(failure);
+    expect(fallback.geocode).not.toHaveBeenCalled();
+  });
+
+  it("rethrows the primary error when the fallback finds nothing or throws", async () => {
+    const failure = new GeocodeError("primary down");
+    await expect(
+      withFallback(stub(failure), stub(miss), always).geocode(query),
+    ).rejects.toBe(failure);
+    await expect(
+      withFallback(
+        stub(failure),
+        stub(new GeocodeError("fallback down")),
+        always,
+      ).geocode(query),
+    ).rejects.toBe(failure);
+  });
+
+  it("rethrows the fallback error when the primary returned no-match", async () => {
+    const failure = new GeocodeError("fallback down");
+    await expect(
+      withFallback(stub(miss), stub(failure), always).geocode(query),
+    ).rejects.toBe(failure);
+  });
+
+  describe("with the cache", () => {
+    useIncrementalCacheStore();
+
+    it("does not store an unconfirmed miss in the cache", async () => {
+      const primary = stub(miss);
+      const fallback = vi
+        .fn<Geocoder["geocode"]>()
+        .mockRejectedValueOnce(new GeocodeError("fallback down"))
+        .mockResolvedValueOnce(ok);
+      const cached = withGeocodeCache(
+        withFallback(primary, { geocode: fallback }, always),
+      );
+      await expect(cached.geocode(query)).rejects.toThrow("fallback down");
+      expect(await cached.geocode(query)).toEqual(ok);
+    });
+  });
+});
+
+describe("Nominatim request queue", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const queued = () =>
+    createNominatimGeocoder({ userAgent: USER_AGENT, retryDelayMs: 0 });
+
+  it("starts requests at least 1000 ms apart, one at a time", async () => {
+    const requests = nominatim(json([buffalo]));
+    const g = queued();
+    const all = Promise.all([
+      g.geocode(text("a")),
+      g.geocode(text("b")),
+      g.geocode(text("c")),
+    ]);
+    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    await vi.advanceTimersByTimeAsync(999);
+    expect(requests).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await vi.waitFor(() => expect(requests).toHaveLength(2));
+    await vi.advanceTimersByTimeAsync(999);
+    expect(requests).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1);
+    await all;
+    expect(requests).toHaveLength(3);
+  });
+
+  it("adds no delay to an idle instance", async () => {
+    nominatim(json([buffalo]));
+    const g = queued();
+    const first = g.geocode(text("a"));
+    await vi.advanceTimersByTimeAsync(0);
+    await first;
+    await vi.advanceTimersByTimeAsync(5000);
+    const t = Date.now();
+    const second = g.geocode(text("b"));
+    await vi.advanceTimersByTimeAsync(0);
+    await second;
+    expect(Date.now() - t).toBe(0);
+  });
+
+  it("spaces a retry from the other requests in the queue", async () => {
+    const requests = nominatim(
+      json({}, 503),
+      json([buffalo]),
+      json([buffalo]),
+    );
+    const g = queued();
+    const all = Promise.all([g.geocode(text("a")), g.geocode(text("b"))]);
+    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    await vi.advanceTimersByTimeAsync(999);
+    expect(requests).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await vi.waitFor(() => expect(requests).toHaveLength(2));
+    await vi.advanceTimersByTimeAsync(999);
+    expect(requests).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1);
+    await all;
+    expect(requests).toHaveLength(3);
+  });
+
+  it("is not blocked by a rejected request", async () => {
+    const requests = nominatim(json({}, 400), json([buffalo]));
+    const g = queued();
+    const first = g.geocode(text("a"));
+    const failed = expect(first).rejects.toThrow(GeocodeError);
+    const second = g.geocode(text("b"));
+    await vi.advanceTimersByTimeAsync(1500);
+    await failed;
+    expect((await second).status).toBe("ok");
+    expect(requests).toHaveLength(2);
   });
 });

@@ -10,8 +10,8 @@ open-wx is a weather dashboard for any US location: live radar, current conditio
 
 - US and territories only (NWS coverage). No second forecast provider.
 - No accounts, database, server-side saved state, autocomplete, or push notifications.
-- NWS and Nominatim are called server-side only. The browser talks to this app, the basemap host, and the NOAA radar hosts.
-- Nominatim policy: max 1 req/s, results cached, identifying User-Agent, OSM attribution shown.
+- NWS, Nominatim, and the Census geocoder are called server-side only. The browser talks to this app, the basemap host, and the NOAA radar hosts.
+- Nominatim policy: max 1 req/s (a per-instance serial queue in the adapter), results cached, identifying User-Agent, OSM attribution shown.
 - Vercel Hobby is personal, non-commercial use only.
 
 ## Stack
@@ -36,6 +36,7 @@ Check Next 16.4 and MapLibre 6 APIs against current docs before writing code; do
 
 - Location state is the `?q=` URL param plus an optional `?units=si`. No client-side location state. Conversion to metric happens at render (`lib/units.ts`), never in the cached NWS functions.
 - Data access lives in `lib/`. NWS functions use `'use cache: remote'` with `cacheLife` (the default `'use cache'` store is per-instance memory). The geocoder wraps fetch plus schema parse in `unstable_cache` (30 d) because remote entries are dropped on every deploy. Cache only successful upstream responses.
+- Geocoding is `withGeocodeCache(withFallback(nominatim, census, isStreetAddress))` (`lib/location/geocode.ts`). Census (`lib/location/census.ts`) is tried only for text that starts with a house number, when Nominatim returns no match or throws. If Nominatim threw and Census finds nothing, the Nominatim error is rethrown, so an unconfirmed miss is never cached.
 - Every upstream call goes through the client wrapper: User-Agent and `API-Key` headers, 8 s timeout, one retry on 5xx or timeout.
 - Upstream responses are parsed with Zod schemas before use.
 - Expected states (no match, outside coverage, no forecast, no radar) are returned as a discriminated union. Only unexpected failures throw.
@@ -45,7 +46,7 @@ Check Next 16.4 and MapLibre 6 APIs against current docs before writing code; do
 - E2E upstream mocks are MSW handlers in `e2e/mocks/`, started inside the Next server by `instrumentation.ts` when `MOCK_UPSTREAM=1`. Unhandled requests fail (`onUnhandledFrame: 'error'`). MSW bypasses Next's `fetch` cache, so `fetch`-level caching cannot be asserted in E2E. A latitude picks a mock scenario (failing, slow, stale, marine, another zone); see the constants in `e2e/mocks/handlers.ts`.
 - NWS data access is two layers: `fetch*(client, ...)` does the request and mapping and is what unit tests call; the exported `get*` wraps it in `'use cache: remote'`. Recorded upstream responses live in `e2e/mocks/fixtures/nws/`.
 - An error thrown inside a `'use cache'` function reaches its caller as a generic `Error`; only `digest` survives. `NwsError` puts the HTTP status in its `digest`, and code outside the cache reads it with `httpStatusOf` (`lib/nws/client.ts`), never `instanceof` or `.status`.
-- Radar is fetched by the browser, not the server: the MapLibre basemap (OpenFreeMap), MRMS WMS tiles and `GetCapabilities` (`opengeo.ncep.noaa.gov`), and the RIDGE loop GIF (`radar.weather.gov`). URLs and the map/loop/none choice are in `lib/radar/source.ts`; frame-time parsing and the label are in `lib/radar/frame-time.ts`; corrections to the upstream basemap style (an icon the sprite names differently) are in `lib/radar/basemap.ts`, applied with MapLibre's `transformStyle`.
+- Radar is fetched by the browser, not the server: the MapLibre basemap (OpenFreeMap), MRMS WMS tiles and `GetCapabilities` (`opengeo.ncep.noaa.gov`), and the RIDGE loop GIF (`radar.weather.gov`). The map covers five MRMS mosaics (`conus`, `alaska`, `hawaii`, `carib`, `guam`), picked by bounding box in order, first match wins; a point outside all of them gets the loop. The `MOSAICS` list, URLs, and the map/loop/none choice are in `lib/radar/source.ts`; frame-time parsing and the label are in `lib/radar/frame-time.ts`; corrections to the upstream basemap style (an icon the sprite names differently) are in `lib/radar/basemap.ts`, applied with MapLibre's `transformStyle`.
 - E2E specs import `test` and `expect` from `e2e/test.ts`, not `@playwright/test`: it answers the basemap, WMS, and loop hosts with `page.route`, since MSW in the server never sees browser requests.
 - Security headers, including the enforced Content-Security-Policy, are set in `next.config.ts` `headers()`. No nonce: it would rule out the prerendered shell. A new host the browser contacts needs a CSP entry there; the E2E fixture (`e2e/test.ts`) fails any spec whose page logs a CSP violation.
 - The per-IP rate limit is a Vercel Firewall rule, not code: path `/` with `q` present, 20 requests per 60 s per IP, then 429. There is no `proxy.ts`. Links to `/?q=` set `prefetch={false}`, so they do not spend the limit or upstream calls.
@@ -57,7 +58,7 @@ Check Next 16.4 and MapLibre 6 APIs against current docs before writing code; do
 - Layout shift: `<main>` is at least one screen tall (`globals.css`), so the footer in the prerendered shell starts below the first screen and streamed panels cannot push it in view. Skeletons reserve their panel's space. MapLibre loads only when the radar's box nears the viewport.
 - Typeface: Avenir from the system font stack (`Avenir, "Avenir Next", "Segoe UI", system-ui, sans-serif`), with `"Avenir Next Condensed"` first for the large temperature. No webfont files, `next/font`, or font requests.
 - Accessibility: data-table alternative for the chart, alert severity not conveyed by color alone, text alternative for the radar, a skip link to `#main` (every `<main>` carries that id).
-- Footer carries OpenStreetMap, OpenFreeMap / OpenMapTiles, and NOAA / NWS attribution and the "not an official NWS product" disclaimer.
+- Footer carries OpenStreetMap, U.S. Census Bureau Geocoder, OpenFreeMap / OpenMapTiles, and NOAA / NWS attribution and the "not an official NWS product" disclaimer.
 - Target: Lighthouse 95+ in all four categories on a `/?q=` result page, not counting the SEO `is-crawlable` audit, which fails there because `robots.ts` disallows `/?q=` on purpose.
 
 ## **Always:**

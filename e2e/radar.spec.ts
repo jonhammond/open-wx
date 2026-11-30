@@ -154,7 +154,7 @@ test.describe("the radar map", () => {
   });
 });
 
-test("a location outside the lower 48 gets the station loop, not the map", async ({
+test("a location outside every mosaic gets the station loop, not the map", async ({
   page,
 }) => {
   let wmsRequests = 0;
@@ -175,7 +175,7 @@ test("a location outside the lower 48 gets the station loop, not the map", async
   expect(wmsRequests).toBe(0);
 });
 
-test("a point with no radar station outside the lower 48 says so", async ({
+test("a point with no radar station outside every mosaic says so", async ({
   page,
 }) => {
   await page.goto(`/?q=${NO_RADAR_LAT},-100`);
@@ -183,4 +183,16 @@ test("a point with no radar station outside the lower 48 says so", async ({
   await expect(radar(page)).toContainText("No radar for this point.");
   await expect(radar(page).getByRole("img")).toHaveCount(0);
   await expect(radar(page).locator("canvas")).toHaveCount(0);
+});
+
+test("a Hawaii location gets the map, with tiles from the Hawaii mosaic", async ({
+  page,
+}) => {
+  const tiles = tileRequests(page);
+  await page.goto("/?q=21.31,-157.86");
+
+  await expect(map(page)).toBeVisible();
+  await expect.poll(() => tiles.length).toBeGreaterThan(0);
+  expect(tiles[0].get("layers")).toBe("hawaii_bref_qcd");
+  await expect(radar(page).getByRole("img")).toHaveCount(0);
 });

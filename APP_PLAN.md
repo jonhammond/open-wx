@@ -30,7 +30,7 @@ All are my calls unless marked. Change any before the build starts.
 | Forecast data | NWS API (yours) | Free, authoritative |
 | NWS auth | User-Agent and API key, both required config, both sent on every request (yours). On 401/403, one retry without the key, logged (mine) | Matches where NWS is heading; no rework when the key becomes mandatory. The fallback keeps a rejected self-chosen key from taking the app down |
 | Coverage | US + territories only | NWS limit; no second forecast provider |
-| Geocoder | Nominatim (OSM), server-side, cached | Keyless; handles city, ZIP, and street address in one endpoint |
+| Geocoder | Nominatim (OSM), server-side, cached; the U.S. Census geocoder as a fallback for street addresses (milestone 9) | Keyless; Nominatim handles city, ZIP, and street address in one endpoint. Census resolves US addresses OSM does not have |
 | Radar | MapLibre map + NOAA MRMS WMS layer; RIDGE loop GIF fallback | Official NOAA source, CORS-enabled, interactive |
 | Radar timestamp | Capture time of the frame on screen, read in the browser from WMS `GetCapabilities`; tiles pinned to that `TIME` | A "refreshed at" time would overstate freshness whenever MRMS lags. Pinning `TIME` keeps every tile on one frame and makes the label exact |
 | Basemap | OpenFreeMap vector style | Keyless, no usage cap |
@@ -52,8 +52,8 @@ All are my calls unless marked. Change any before the build starts.
 
 | Option | Trade-off | Verdict |
 |---|---|---|
-| A. MapLibre + NOAA MRMS WMS (`opengeo.ncep.noaa.gov/geoserver/conus/conus_bref_qcd/ows`) | Pan/zoom, EPSG:3857, CORS `*`, time dimension with ~2 min frames. Adds a WebGL map dependency. CONUS only. | **Chosen** |
-| B. RIDGE loop GIF (`radar.weather.gov/ridge/standard/{radarStation}_loop.gif`) | Zero dependencies, animated, station ID comes from `/points`. Not interactive, ~770 KB. | Fallback: non-CONUS locations, no WebGL, map load failure |
+| A. MapLibre + NOAA MRMS WMS (`opengeo.ncep.noaa.gov/geoserver/conus/conus_bref_qcd/ows`) | Pan/zoom, EPSG:3857, CORS `*`, time dimension with ~2 min frames. Adds a WebGL map dependency. The same host serves `alaska`, `hawaii`, `carib`, and `guam` mosaics at `/geoserver/{id}/{id}_bref_qcd/ows`, used since milestone 9. | **Chosen** |
+| B. RIDGE loop GIF (`radar.weather.gov/ridge/standard/{radarStation}_loop.gif`) | Zero dependencies, animated, station ID comes from `/points`. Not interactive, ~770 KB. | Fallback: locations outside every mosaic, no WebGL, map load failure |
 | C. Iowa State IEM tile cache (XYZ tiles) | Simplest tile format. Third-party host, not NOAA. | Backup source if A is unavailable |
 | D. RainViewer | Global. Not NWS data, tightened free tier. | Rejected |
 
@@ -62,7 +62,7 @@ All are my calls unless marked. Change any before the build starts.
 | Option | Trade-off | Verdict |
 |---|---|---|
 | A. Nominatim | Keyless, all input types. Policy: max 1 req/s, identifying User-Agent, no autocomplete, must cache, OSM attribution required. | **Chosen** |
-| B. US Census geocoder | Keyless, official. Street addresses only; fails on city or ZIP alone. | Stretch: fallback for addresses |
+| B. US Census geocoder | Keyless, official. Street addresses only; fails on city or ZIP alone. | Fallback for street addresses (milestone 9): tried when Nominatim finds nothing or fails, and only for input that starts with a house number |
 | C. Mapbox / Geoapify | Best quality, autocomplete. Needs an API key and secret management. | Swap-in later via the adapter interface |
 
 **Hosting** (limits checked 2026-11-29)
@@ -93,7 +93,6 @@ All are my calls unless marked. Change any before the build starts.
 - Radar animation loop (frames from the WMS time dimension; reuses the MVP `GetCapabilities` parser)
 - Recent locations in `localStorage`
 - Compare two locations side by side
-- Census fallback geocoder; non-CONUS MRMS mosaics
 - Per-location `generateMetadata` and OG image
 
 **Non-goals:** accounts, database, saved server-side state, non-US forecasts, autocomplete, push notifications.
@@ -124,7 +123,7 @@ MapLibre 6 and Next 16.4 APIs must be checked against current docs (context7) du
 /?q=<text>
   page.tsx (static shell + search form)
     <Suspense> Dashboard(q)
-        resolveLocation(q)        lat,lon regex match, else Nominatim
+        resolveLocation(q)        lat,lon regex match, else Nominatim, then Census for a street address
         getPoint(lat, lon)        NWS /points -> grid, timeZone, radarStation, relativeLocation
         ├─ <Panel> Alerts         /alerts/active?point=
         ├─ <Panel> Current        /gridpoints/../stations -> /stations/{id}/observations/latest
@@ -164,7 +163,9 @@ components/
   panels/radar-loop.tsx        the RIDGE GIF with its text alternative
 lib/
   location/parse.ts            lat,lon detection, normalization, rounding
-  location/geocode.ts          Geocoder interface + Nominatim adapter + unstable_cache wrapper
+  location/geocode.ts          Geocoder interface + Nominatim adapter (1 req/s queue) + withFallback + unstable_cache wrapper
+  location/census.ts           Census geocoder adapter: street addresses only, title-cases the matched address
+  location/fetch-json.ts       geocoder fetch: 8 s timeout, one retry on 5xx/timeout, GeocodeError
   location/resolve.ts          resolveLocation: parse, then geocode unless the input is lat,lon
   location/display.ts          header text, ?q= values and links, geolocation rounding
   nws/client.ts                fetch wrapper: User-Agent + API key headers, Accept, 8 s timeout, one retry on 5xx/timeout, keyless retry on 401/403, typed errors
@@ -211,7 +212,7 @@ Cache rules:
 
 | Env var | Purpose | Suggested value |
 |---|---|---|
-| `NWS_USER_AGENT` | Required. Identifying User-Agent for NWS and Nominatim. Server-only. | `(open-wx.jonhammond.org, <contact-email>)` |
+| `NWS_USER_AGENT` | Required. Identifying User-Agent for NWS, Nominatim, and the Census geocoder. Server-only. | `(open-wx.jonhammond.org, <contact-email>)` |
 | `NWS_API_KEY` | Required. Sent as the `API-Key` header on every NWS request. Server-only; treated as a secret (never logged, never sent to the client or to Nominatim). | `open-wx-` + 32 random hex chars, generated once with `openssl rand -hex 16` |
 | `MOCK_UPSTREAM` | `1` starts MSW in `instrumentation.ts` for E2E runs | unset outside E2E |
 
@@ -249,15 +250,15 @@ Commit `.env.example` only. Startup fails fast if `NWS_USER_AGENT` or `NWS_API_K
 - **3-day grouping:** walk the 12 h periods; each `isDaytime: true` period starts a new card and the following night period joins it. A leading night period ("Tonight", "Overnight") becomes an extra night-only card. Output is that card if present, then the first 3 day cards.
 - **Current conditions:** stations arrive nearest-first; use the first whose latest observation has a non-null temperature and a timestamp under 90 min old (try up to 3), else fall back to hourly period 0 and label it "forecast". Show the station name and observation time. A station whose request ends in an HTTP error after the client's retry is skipped like a stale one (NWS fails per station); a timeout or network failure still throws to the panel's error boundary.
 - **Errors across `'use cache'`:** an error thrown inside a cached function reaches its caller as a generic `Error` in production; the class, `status`, and message are gone and only `digest` survives (found in milestone 5). `NwsError` therefore sets `digest` to `nws-http-<status>-<n>` for HTTP failures, and callers outside the cache read the status with `httpStatusOf` (`lib/nws/client.ts`). This relies on Next using a digest it is given; the station-down E2E spec fails if that changes.
-- **Radar source:** inside the CONUS bounding box, use the WMS layer; otherwise render the RIDGE GIF for `radarStation`. If `radarStation` is null, show "no radar for this point".
+- **Radar source:** inside a mosaic's bounding box, use that mosaic's WMS layer. The boxes (west, south, east, north) are checked in order and the first match wins, so CONUS takes the overlaps: conus `-130,20,-60,55`; alaska `-176,50,-126,72`; hawaii `-164,15,-151,26`; carib `-90,10,-60,25`; guam `140,9,150,18`. Outside every box (American Samoa, the western Aleutians), render the RIDGE GIF for `radarStation`. If `radarStation` is null, show "no radar for this point".
 - **Radar timestamp (WMS only):** the label shows the capture time of the frame on screen, for example "Radar at 6:10 PM EST". The source is the `default` attribute of the `time` dimension in `GetCapabilities`, fetched from the tile host (already in `connect-src`, so no new CSP entry) with an 8 s timeout and no retry, since the next poll follows within 60 s. The value is formatted in the browser with `Intl.DateTimeFormat` and the `/points` `timeZone` passed as a prop. A newest frame more than 15 min old adds "delayed" to the label. If the lookup fails or the value does not parse, the label reads "Latest radar" with no time and the map still renders; this never reaches the error boundary. The RIDGE GIF fallback gets no app label, since the image prints its own frame time in UTC and local time (confirmed in milestone 5).
-- **Radar map:** MapLibre 6 ships its worker as a separate module, set with `setWorkerUrl(new URL('maplibre-gl/dist/maplibre-gl-worker.mjs', import.meta.url))`. The basemap is OpenFreeMap `positron`, or `dark` under a dark color scheme. The radar layer sits under the basemap's labels, is limited to the layer's extent (lon -130 to -60, lat 20 to 55, which is also the CONUS test), and is added once the first frame lookup settles, so tiles are requested once. Zoom is cooperative (ctrl or two fingers), rotation and pitch are off. If the map cannot be drawn (no WebGL, or the basemap style fails before first load) the panel shows the station loop, or a note when the point has no station.
+- **Radar map:** MapLibre 6 ships its worker as a separate module, set with `setWorkerUrl(new URL('maplibre-gl/dist/maplibre-gl-worker.mjs', import.meta.url))`. The basemap is OpenFreeMap `positron`, or `dark` under a dark color scheme. The radar layer sits under the basemap's labels, is limited to the mosaic's extent (the same box that selected it), and is added once the first frame lookup settles, so tiles are requested once. Zoom is cooperative (ctrl or two fingers), rotation and pitch are off. If the map cannot be drawn (no WebGL, or the basemap style fails before first load) the panel shows the station loop, or a note when the point has no station.
 - **Icons:** match keywords in `shortForecast` first; if nothing matches, parse the condition code from the period `icon` URL when the field is present. Checked at milestone 2: OpenAPI 3.12.2 marks `icon` deprecated on 12 h periods, hourly periods, and observations, so `shortForecast` (and `textDescription` for observations) is the primary source and the schemas accept a missing `icon`.
 - **Deprecated forecast fields:** the same spec deprecates the integer form of period `temperature`, `temperatureUnit`, and the string form of `windSpeed` in favor of quantitative values (`unitCode` + `value`). The schemas accept both forms. Temperature is normalized to a quantity at parse time; `windSpeed` stays a string or a quantity for the panel to format.
 - **Time zones:** day labels, hourly axis ticks, alert onset and expiry, and observation time are formatted with `Intl.DateTimeFormat` in the `/points` `timeZone`. The chart receives pre-formatted labels, so the browser's zone is never used. The radar timestamp is the one value formatted in the browser, and it passes the same `timeZone` explicitly.
 - **Typography:** `font-family: Avenir, "Avenir Next", "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif`, set in `globals.css`. The large current temperature puts `"Avenir Next Condensed"` and `"Arial Narrow"` ahead of that stack. No font files are shipped and no font host is contacted, so there is no `next/font` setup and no `font-src` CSP entry. Avenir maps weights 600 to 800 to its Heavy face; use 500 for medium emphasis and 600 or above for bold. Layout must hold in the fallback fonts, so check it once on a non-Apple device or with Avenir removed from the stack.
-- **Timeouts and retries:** every upstream fetch uses `AbortSignal.timeout(8000)`. One retry on 5xx or timeout only; the geocoder waits 1 s before its retry (Nominatim's 1 req/s limit). 4xx is not retried, except NWS 401/403, which retries once without `API-Key` and logs a warning that omits the key value.
-- **State mapping:** returned as values: `/points` 404 -> outside coverage; geocoder empty -> no match; missing forecast URL (marine point) -> "no forecast for this point"; null `radarStation` outside CONUS -> no radar; a station's observation request ending in an HTTP error -> next station, then the forecast. Thrown: NWS 5xx or timeout after one retry, geocoder 429/5xx or timeout -> error boundary with retry.
+- **Timeouts and retries:** every upstream fetch uses `AbortSignal.timeout(8000)`. One retry on 5xx or timeout only; Nominatim requests from one instance run one at a time, each starting at least 1 s after the previous one, retry included (Nominatim's 1 req/s limit). 4xx is not retried, except NWS 401/403, which retries once without `API-Key` and logs a warning that omits the key value.
+- **State mapping:** returned as values: `/points` 404 -> outside coverage; geocoder empty -> no match; missing forecast URL (marine point) -> "no forecast for this point"; null `radarStation` outside every mosaic -> no radar; a station's observation request ending in an HTTP error -> next station, then the forecast. Thrown: NWS 5xx or timeout after one retry, geocoder 429/5xx or timeout -> error boundary with retry.
 
 ## 8. Build sequence
 
@@ -272,8 +273,9 @@ Commit `.env.example` only. Startup fails fast if `NWS_USER_AGENT` or `NWS_API_K
 | 6 | Responsive, dark mode, metadata, security headers, accessibility pass (data-table alternative for the chart, alert severity not conveyed by color alone, text alternative for the radar) | Lighthouse 95+ in all four categories on a `/?q=` result page, not counting the SEO `is-crawlable` audit: `robots.ts` disallows `/?q=` on purpose (section 2, abuse control), so that audit fails there and SEO reads 66 (measured in milestone 6); no CSP violations in the console |
 | 7 | E2E against MSW fixtures, README (screenshot, decisions and trade-offs, Lighthouse), deploy to Vercel, attach custom domain | `https://open-wx.jonhammond.org` serves the app over TLS; URL at top of README |
 | 8 | Units toggle: `?units=si` shows °C, km/h, km and hPa; a `°F` / `°C` control in the location header; search and example links keep the choice | `/?q=Denver, CO&units=si` renders metric values and labels; a search from a metric page stays metric; with no `units` param the output is unchanged |
+| 9 | Census fallback geocoder for street addresses; MRMS map for the Alaska, Hawaii, Caribbean, and Guam mosaics; 1 req/s queue on Nominatim | A street address Nominatim misses resolves through Census; a Honolulu location draws the map with `hawaii_bref_qcd` tiles; a point outside every mosaic still gets the station loop |
 
-Estimate: 2 to 3 days for milestones 0-7; milestone 8 is a day or less.
+Estimate: 2 to 3 days for milestones 0-7; milestones 8 and 9 are a day or less each.
 
 ## 9. Testing
 
@@ -283,8 +285,8 @@ Estimate: 2 to 3 days for milestones 0-7; milestone 8 is a day or less.
   - The recorded observation is re-stamped to 10 minutes old on each mocked request, since the panel only shows a reading under 90 minutes old. Forecast fixtures keep their recorded times, so specs assert exact labels per zone.
   - `'use cache'` holds mocked responses across specs, so each spec uses its own coordinates.
   - MSW replaces global `fetch` above the layer where Next applies its `fetch` cache, so mocked responses are never `fetch`-cached (found in milestone 0). Function-level caches (`'use cache'`, `unstable_cache`) are unaffected, so the geocoder cache is active in E2E runs; only `fetch`-level caching cannot be asserted there.
-  - `onUnhandledFrame: 'error'` (the MSW 3 name for `onUnhandledRequest`), so a run never reaches live NWS or Nominatim. The non-US spec uses a query with no US match.
-  - Radar requests start in the browser, so the basemap style, `GetCapabilities`, tiles, and the loop GIF are mocked with `page.route`, not MSW. The routes live in `e2e/test.ts`, and every spec imports `test` from it, so no spec reaches those hosts. Specs (`e2e/radar.spec.ts`, browser clock set with `page.clock`): the label shows the fixture frame time in the location's zone and the tile requests carry that `TIME`; a newer frame at the next 60 s check moves the label and the tiles, and an unchanged one requests nothing; a frame over 15 min old reads "delayed"; a failing `GetCapabilities` yields the "Latest radar" label with the map still rendered; a color scheme change keeps the layer; no WebGL and a non-CONUS point show the station loop; a non-CONUS point with no station shows the note.
+  - `onUnhandledFrame: 'error'` (the MSW 3 name for `onUnhandledRequest`), so a run never reaches live NWS, Nominatim, or Census. The non-US spec uses a query with no US match.
+  - Radar requests start in the browser, so the basemap style, `GetCapabilities`, tiles, and the loop GIF are mocked with `page.route`, not MSW. The routes live in `e2e/test.ts`, and every spec imports `test` from it, so no spec reaches those hosts. Specs (`e2e/radar.spec.ts`, browser clock set with `page.clock`): the label shows the fixture frame time in the location's zone and the tile requests carry that `TIME`; a newer frame at the next 60 s check moves the label and the tiles, and an unchanged one requests nothing; a frame over 15 min old reads "delayed"; a failing `GetCapabilities` yields the "Latest radar" label with the map still rendered; a color scheme change keeps the layer; a Hawaii point requests `hawaii_bref_qcd` tiles; no WebGL and a point outside every mosaic show the station loop; a point outside every mosaic with no station shows the note.
   - The same fixture collects console messages and fails a spec whose page logs a Content-Security-Policy violation, so every spec checks the header. `e2e/shell.spec.ts` covers the security headers on `/`, `/?q=`, and `/robots.txt`; the canonical URL, `color-scheme`, and `theme-color` tags; the skip link; and no sideways scrolling at 320, 390, and 768 px. It also covers the two layout rules behind the Lighthouse score: `<main>` is at least one screen tall, so the footer starts below the first screen and streamed content cannot shift it in view (the footer shift measured 0.167 CLS in milestone 6), and layout shift stays under 0.1 on a 412 px phone while a slow panel streams in; and the map chunk loads only after a scroll brings the radar near.
 - **Live (opt-in):** `npm run test:live` runs `lib/nws/live.test.ts` against the real api.weather.gov (land, non-CONUS, marine, and non-US points; both forecasts; stations and observations; alerts). It reads `NWS_USER_AGENT` and `NWS_API_KEY` from the environment or `.env.local` and is skipped in `npm test` and CI.
 - **Recorded fixtures:** `e2e/mocks/fixtures/nws/` holds live responses recorded 2026-11-29, used by the schema and endpoint unit tests and by the MSW handlers.

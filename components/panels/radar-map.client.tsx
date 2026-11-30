@@ -10,7 +10,7 @@ import {
   toFrame,
   type Frame,
 } from "@/lib/radar/frame-time";
-import { CAPABILITIES_URL, tileUrl } from "@/lib/radar/source";
+import { capabilitiesUrl, tileUrl, type Mosaic } from "@/lib/radar/source";
 import { RadarLoop } from "./radar-loop";
 
 // MapLibre needs a browser and is the heaviest script on the page, so it is
@@ -45,6 +45,7 @@ type Props = {
   /** The location's zone from `/points`; the label never uses the browser's. */
   timeZone: string;
   place: string;
+  mosaic: Mosaic;
   /** Drawn as the NWS loop if the map cannot be. */
   fallbackStation: string | null;
 };
@@ -69,9 +70,10 @@ function LiveMap({
   lon,
   timeZone,
   place,
+  mosaic,
   onFail,
 }: Omit<Props, "fallbackStation"> & { onFail: () => void }) {
-  const frame = useNewestFrame();
+  const frame = useNewestFrame(mosaic);
   const [box, near] = useNearViewport<HTMLDivElement>();
   return (
     <>
@@ -83,7 +85,8 @@ function LiveMap({
           <RadarCanvas
             lat={lat}
             lon={lon}
-            tiles={frame && tileUrl(frame)}
+            tiles={frame && tileUrl(mosaic, frame)}
+            bounds={mosaic.bounds}
             label={`Radar map centered on ${place}`}
             onFail={onFail}
           />
@@ -149,10 +152,10 @@ function useNearViewport<T extends Element>() {
 }
 
 /** The newest frame's capture time, or null if the lookup fails in any way. */
-async function lookUpFrameTime(): Promise<string | null> {
+async function lookUpFrameTime(mosaic: Mosaic): Promise<string | null> {
   try {
     // No retry: the next poll follows within a minute.
-    const response = await fetch(CAPABILITIES_URL, {
+    const response = await fetch(capabilitiesUrl(mosaic), {
       signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
     });
     return response.ok ? parseFrameTime(await response.text()) : null;
@@ -167,14 +170,14 @@ async function lookUpFrameTime(): Promise<string | null> {
  * visible again. The state object only changes when the frame does, so an
  * unchanged frame re-renders nothing and requests no tiles.
  */
-function useNewestFrame(): Frame | null {
+function useNewestFrame(mosaic: Mosaic): Frame | null {
   const [frame, setFrame] = useState<Frame | null>(null);
 
   useEffect(() => {
     let active = true;
     const check = async () => {
       if (document.hidden) return;
-      const time = await lookUpFrameTime();
+      const time = await lookUpFrameTime(mosaic);
       if (!active) return;
       const next = toFrame(time, Date.now());
       setFrame((shown) => (shown && sameFrame(shown, next) ? shown : next));
@@ -187,7 +190,7 @@ function useNewestFrame(): Frame | null {
       clearInterval(timer);
       document.removeEventListener("visibilitychange", check);
     };
-  }, []);
+  }, [mosaic]);
 
   return frame;
 }

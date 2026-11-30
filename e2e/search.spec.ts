@@ -1,5 +1,10 @@
 import { expect, test, type Page } from "./test";
-import { COUNTED_PLACE, GEOCODER_DOWN, MOCK_CITY } from "./mocks/handlers";
+import {
+  CENSUS_ADDRESS,
+  COUNTED_PLACE,
+  GEOCODER_DOWN,
+  MOCK_CITY,
+} from "./mocks/handlers";
 
 const heading = (page: Page) => page.getByRole("heading", { level: 1 });
 const field = (page: Page) => page.getByRole("searchbox", { name: "Location" });
@@ -55,6 +60,17 @@ test.describe("?q= round-trips for each input type", () => {
     await search(page, address);
     await expect(heading(page)).toHaveText("White House");
     expect(queryOf(page)).toBe(address);
+  });
+
+  test("street address Nominatim misses resolves through the Census fallback", async ({
+    page,
+  }) => {
+    await search(page, CENSUS_ADDRESS);
+    await expect(heading(page)).toHaveText("350 5th Ave");
+    await expect(page.getByText("New York, NY, 10118")).toBeVisible();
+    await expect(page.getByRole("contentinfo")).toContainText(
+      "U.S. Census Bureau Geocoder",
+    );
   });
 
   test("coordinates", async ({ page }) => {

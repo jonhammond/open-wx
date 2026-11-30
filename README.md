@@ -19,7 +19,8 @@ Weather dashboard for any US location: live radar, current conditions, active al
 |---|---|---|
 | Forecast, observations, alerts | NWS API (`api.weather.gov`) | Server |
 | Geocoding | Nominatim (OpenStreetMap) | Server |
-| Radar, lower 48 | NOAA MRMS WMS tiles on a MapLibre map | Browser |
+| Geocoding, street addresses Nominatim misses | U.S. Census Bureau Geocoder | Server |
+| Radar: lower 48, Alaska, Hawaii, Caribbean, Guam | NOAA MRMS WMS tiles on a MapLibre map | Browser |
 | Radar, elsewhere or without WebGL | NWS RIDGE station loop (GIF) | Browser |
 | Basemap | OpenFreeMap vector style | Browser |
 
@@ -90,7 +91,7 @@ npm run dev
 ## Testing
 
 - **Unit:** input parsing, geocode ranking, schema parsing against recorded NWS responses, time formatting, observation selection, the client's timeout and retry behavior, and radar frame-time parsing.
-- **End to end:** Playwright drives a production build. MSW runs inside the Next.js server and answers the NWS and Nominatim calls from recorded fixtures, so a run never reaches the real services. The browser-side radar and basemap requests are answered with Playwright routes. Failure cases are fixture locations wired to fail, slow down, or go stale.
+- **End to end:** Playwright drives a production build. MSW runs inside the Next.js server and answers the NWS, Nominatim, and Census calls from recorded fixtures, so a run never reaches the real services. The browser-side radar and basemap requests are answered with Playwright routes. Failure cases are fixture locations wired to fail, slow down, or go stale.
 - **CI:** GitHub Actions runs lint, typecheck, unit, and E2E on every pull request and on `main`.
 
 [APP_PLAN.md](APP_PLAN.md) has the full design: findings, decisions, architecture, and the build sequence.
@@ -98,7 +99,7 @@ npm run dev
 ## Data and attribution
 
 - Weather data and radar imagery: NOAA / National Weather Service. This is not an official NWS product.
-- Geocoding: © OpenStreetMap contributors, via Nominatim.
+- Geocoding: © OpenStreetMap contributors, via Nominatim; U.S. Census Bureau Geocoder for street addresses.
 - Basemap: OpenFreeMap, © OpenMapTiles, data from OpenStreetMap.
 
 Hosted on Vercel's Hobby plan for personal, non-commercial use. Code is under the [MIT License](LICENSE).

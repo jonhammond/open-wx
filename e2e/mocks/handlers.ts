@@ -1,4 +1,5 @@
 import { delay, http, HttpResponse } from "msw";
+import censusAddress from "./fixtures/census/empire-state.json";
 import alertsActive from "./fixtures/nws/alerts-active.json";
 import alertsNone from "./fixtures/nws/alerts-none.json";
 import forecast from "./fixtures/nws/forecast.json";
@@ -90,6 +91,12 @@ export const GEOCODER_DOWN = "geocoder-down";
  * fresh one.
  */
 export const COUNTED_PLACE = "counted place";
+
+/**
+ * A street address Nominatim does not know, so the Census fallback answers.
+ * The fixture's matched address is `350 5TH AVE, NEW YORK, NY, 10118`.
+ */
+export const CENSUS_ADDRESS = "350 Fifth Ave, New York, NY";
 
 const hit = (lat: number, lon: number, name: string, country = "us") => ({
   lat: String(lat),
@@ -237,6 +244,18 @@ export const handlers = [
       Number(point.split(",")[0]) === ALERTS_LAT ? alertsActive : alertsNone,
     );
   }),
+
+  http.get(
+    "https://geocoding.geo.census.gov/geocoder/locations/onelineaddress",
+    ({ request }) => {
+      const address = new URL(request.url).searchParams.get("address");
+      return HttpResponse.json(
+        address?.toLowerCase() === CENSUS_ADDRESS.toLowerCase()
+          ? censusAddress
+          : { result: { addressMatches: [] } },
+      );
+    },
+  ),
 
   http.get("https://nominatim.openstreetmap.org/search", ({ request }) => {
     if (!request.headers.get("user-agent")) {

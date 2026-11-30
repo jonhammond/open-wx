@@ -10,7 +10,7 @@ import {
 } from "maplibre-gl";
 import { useEffect, useEffectEvent, useRef } from "react";
 import { withSpriteIconNames } from "@/lib/radar/basemap";
-import { CONUS } from "@/lib/radar/source";
+import type { Mosaic } from "@/lib/radar/source";
 
 // MapLibre 6 ships its worker as a separate module. The bundler emits it as
 // an asset and this resolves to its URL.
@@ -28,7 +28,11 @@ const STYLE = {
 const RADAR = "radar";
 
 /** Adds the radar layer under the basemap's labels, or points it at new tiles. */
-function showRadar(map: MapLibreMap, tiles: string | null) {
+function showRadar(
+  map: MapLibreMap,
+  tiles: string | null,
+  bounds: Mosaic["bounds"],
+) {
   if (tiles === null) return;
   const source = map.getSource<RasterTileSource>(RADAR);
   if (source) {
@@ -39,7 +43,7 @@ function showRadar(map: MapLibreMap, tiles: string | null) {
     type: "raster",
     tiles: [tiles],
     tileSize: 256,
-    bounds: [CONUS.west, CONUS.south, CONUS.east, CONUS.north],
+    bounds,
     attribution: "Radar: NOAA MRMS",
   });
   const firstLabel = map.getStyle().layers.find((layer) => layer.type === "symbol");
@@ -63,6 +67,7 @@ export default function RadarCanvas({
   lat,
   lon,
   tiles,
+  bounds,
   label,
   onFail,
 }: {
@@ -70,6 +75,8 @@ export default function RadarCanvas({
   lon: number;
   /** Raster tile URL template for the frame to show; null until it is known. */
   tiles: string | null;
+  /** The mosaic's extent; fixed for a given location. */
+  bounds: Mosaic["bounds"];
   /** Accessible name for the map. */
   label: string;
   /** Called when the map cannot be drawn: no WebGL, or the basemap did not load. */
@@ -78,6 +85,7 @@ export default function RadarCanvas({
   const container = useRef<HTMLDivElement>(null);
   const live = useRef<{ map: MapLibreMap; styleReady: boolean } | null>(null);
   const wanted = useRef(tiles);
+  const extent = useRef(bounds);
   const fail = useEffectEvent(onFail);
 
   useEffect(() => {
@@ -133,7 +141,7 @@ export default function RadarCanvas({
     // drops the radar layer along with the old style.
     map.on("style.load", () => {
       state.styleReady = true;
-      showRadar(map, wanted.current);
+      showRadar(map, wanted.current, extent.current);
     });
     const restyle = () => {
       state.styleReady = false;
@@ -150,9 +158,10 @@ export default function RadarCanvas({
 
   useEffect(() => {
     wanted.current = tiles;
+    extent.current = bounds;
     const state = live.current;
-    if (state?.styleReady) showRadar(state.map, tiles);
-  }, [tiles]);
+    if (state?.styleReady) showRadar(state.map, tiles, bounds);
+  }, [tiles, bounds]);
 
   // MapLibre's stylesheet makes its container `position: relative`, so the
   // container fills a positioned wrapper instead of being positioned itself.

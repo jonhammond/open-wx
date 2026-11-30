@@ -1,8 +1,16 @@
-import { setTimeout as sleep } from "node:timers/promises";
 import { unstable_cache } from "next/cache";
 import { z } from "zod";
 import { getEnv } from "@/lib/env";
+import {
+  fetchJson,
+  GeocodeError,
+  type FetchJsonOptions,
+  type Schedule,
+} from "./fetch-json";
+import { createCensusGeocoder } from "./census";
 import { roundCoordinate, type ParsedQuery } from "./parse";
+
+export { GeocodeError };
 
 export type Place = { lat: number; lon: number; name: string };
 
@@ -17,21 +25,9 @@ export interface Geocoder {
   geocode(query: GeocodeQuery): Promise<GeocodeResult>;
 }
 
-/**
- * An upstream failure, as opposed to a miss. Messages never contain the query
- * or the response body, since a query can be a street address and errors are
- * logged.
- */
-export class GeocodeError extends Error {
-  override name = "GeocodeError";
-}
-
-export type NominatimOptions = {
-  /** Sent as `User-Agent`. The NWS API key is never passed in here. */
-  userAgent: string;
-  timeoutMs?: number;
-  /** Pause before the single retry; Nominatim allows 1 request per second. */
-  retryDelayMs?: number;
+export type NominatimOptions = Omit<FetchJsonOptions, "schedule"> & {
+  /** Minimum gap between request starts; Nominatim allows 1 request per second. */
+  spacingMs?: number;
 };
 
 const SEARCH_URL = "https://nominatim.openstreetmap.org/search";
@@ -74,55 +70,37 @@ function searchUrl(query: GeocodeQuery): URL {
   return url;
 }
 
-/** One retry on 5xx or timeout; every other failure throws at once. */
-async function fetchJson(
-  url: URL,
-  { userAgent, timeoutMs = 8000, retryDelayMs = 1000 }: NominatimOptions,
-): Promise<unknown> {
-  let failure = "";
-  for (let attempt = 0; attempt < 2; attempt++) {
-    if (attempt > 0 && retryDelayMs > 0) await sleep(retryDelayMs);
-    try {
-      const response = await fetch(url, {
-        headers: { "User-Agent": userAgent, Accept: "application/json" },
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-      if (response.status >= 500) {
-        failure = `status ${response.status}`;
-        await response.body?.cancel();
-        continue;
-      }
-      if (!response.ok) {
-        throw new GeocodeError(
-          `Nominatim responded with status ${response.status}`,
-        );
-      }
-      // Inside the try: the timeout signal also covers reading the body.
-      return await response.json();
-    } catch (error) {
-      if (error instanceof GeocodeError) throw error;
-      const name = error instanceof Error ? error.name : "unknown error";
-      if (name === "TimeoutError") {
-        failure = "timeout";
-        continue;
-      }
-      if (name === "SyntaxError") {
-        // No `cause`: a JSON parse error quotes the body.
-        throw new GeocodeError("Nominatim response was not JSON");
-      }
-      throw new GeocodeError(`Nominatim request failed: ${name}`, {
-        cause: error,
-      });
-    }
-  }
-  throw new GeocodeError(`Nominatim request failed after a retry: ${failure}`);
+/**
+ * Sends requests one at a time, each starting at least `spacingMs` after the
+ * previous start. An idle queue adds no delay; a rejection does not block it.
+ */
+function createSerialQueue(spacingMs: number): Schedule {
+  let tail: Promise<unknown> = Promise.resolve();
+  let lastStart = -Infinity;
+  return (send) => {
+    const run = async () => {
+      const wait = lastStart + spacingMs - Date.now();
+      if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+      lastStart = Date.now();
+      return send();
+    };
+    const result = tail.then(run, run);
+    tail = result.catch(() => undefined);
+    return result;
+  };
 }
 
-export function createNominatimGeocoder(options: NominatimOptions): Geocoder {
+export function createNominatimGeocoder({
+  spacingMs = 1000,
+  ...options
+}: NominatimOptions): Geocoder {
+  // Each request goes through the queue, so a retry is spaced from the other
+  // lookups on this instance as well as from its own first attempt.
+  const fetchOptions = { ...options, schedule: createSerialQueue(spacingMs) };
   return {
     async geocode(query) {
       const parsed = hitsSchema.safeParse(
-        await fetchJson(searchUrl(query), options),
+        await fetchJson(searchUrl(query), fetchOptions, "Nominatim"),
       );
       if (!parsed.success) {
         const paths = parsed.error.issues.map((issue) => issue.path.join("."));
@@ -175,12 +153,57 @@ export function withGeocodeCache(geocoder: Geocoder): Geocoder {
   return { geocode: (query) => cached(query.kind, query.value) };
 }
 
+/** Text queries that start with a house number: "1600 Pennsylvania Ave ...". */
+export function isStreetAddress(query: GeocodeQuery): boolean {
+  return query.kind === "text" && /^\d+\s+\S/.test(query.value.trim());
+}
+
+/**
+ * Asks `fallback` when `primary` finds nothing or throws, for eligible queries
+ * only. A miss that was not confirmed (a throw on either side) is rethrown, so
+ * the cache wrapper does not store it.
+ */
+export function withFallback(
+  primary: Geocoder,
+  fallback: Geocoder,
+  eligible: (query: GeocodeQuery) => boolean,
+): Geocoder {
+  return {
+    async geocode(query) {
+      let primaryError: unknown;
+      try {
+        const result = await primary.geocode(query);
+        if (result.status !== "no-match" || !eligible(query)) return result;
+      } catch (error) {
+        if (!eligible(query)) throw error;
+        primaryError = error;
+      }
+      const failed = primaryError !== undefined;
+      try {
+        const result = await fallback.geocode(query);
+        if (result.status === "ok" || !failed) return result;
+      } catch (error) {
+        throw failed ? primaryError : error;
+      }
+      throw primaryError;
+    },
+  };
+}
+
 let defaultGeocoder: Geocoder | undefined;
 
-/** Server-only. The cached Nominatim geocoder, identified by `NWS_USER_AGENT`. */
+/**
+ * Server-only. The cached Nominatim geocoder with a Census fallback for
+ * street addresses, both identified by `NWS_USER_AGENT`.
+ */
 export function getGeocoder(): Geocoder {
+  const userAgent = getEnv().NWS_USER_AGENT;
   defaultGeocoder ??= withGeocodeCache(
-    createNominatimGeocoder({ userAgent: getEnv().NWS_USER_AGENT }),
+    withFallback(
+      createNominatimGeocoder({ userAgent }),
+      createCensusGeocoder({ userAgent }),
+      isStreetAddress,
+    ),
   );
   return defaultGeocoder;
 }
