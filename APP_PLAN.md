@@ -36,6 +36,7 @@ All are my calls unless marked. Change any before the build starts.
 | Radar loop | Paused on the newest frame until Play is pressed; then at most 10 frames from the last hour, picked on a fixed 6-minute grid, one raster layer each, switched by opacity (milestone 10) | Nothing extra is requested from NOAA's free server unless the viewer asks for the loop. On the grid, a new frame replaces one tile set, not all ten |
 | Basemap | OpenFreeMap vector style | Keyless, no usage cap |
 | Location state | Single `?q=` URL param | Shareable links, no client state |
+| Recent locations | The last 5 resolved, in-coverage locations in `localStorage` (key `open-wx:recent:v1`), listed below the example links on the empty and no-match states under the name the location header showed, with a Clear button. A repeat visit, or another query that geocodes to the same name, replaces the older entry (milestone 12) | Browser history, not location state: the URL alone decides what is shown, and nothing is saved on the server. The list is read after hydration with an empty server snapshot, so the prerendered shell is unchanged. No datalist on the search field: autocomplete is a non-goal |
 | Per-panel isolation | `Suspense` + client error boundary per panel | Simpler than parallel routes for one page |
 | Expected states | No match, outside coverage, no forecast, and no radar are returned as a discriminated union and rendered on the server; only unexpected failures throw | Production redacts thrown server error messages, so a client boundary cannot tell them apart |
 | Times | Formatted on the server in the location's `timeZone`; the radar timestamp is formatted in the browser with the same explicit `timeZone` | Server is UTC and the viewer may be elsewhere. The radar frame changes after load, so the server cannot format it |
@@ -86,13 +87,12 @@ All are my calls unless marked. Change any before the build starts.
   3. 3-day forecast cards (high/low, icon, short text, precip chance, wind), plus a leading "Tonight" card when the first period is a night
   4. Hourly chart, next 72 h (temperature line, precip-probability bars)
   5. Radar map centered on the location, labeled with the capture time of the frame shown, advancing as NOAA publishes frames (about every 2 min); since milestone 10, a Play control and a frame slider loop the last hour
-- States: empty (example location links), no geocode match, outside NWS coverage, no forecast for this point, no radar for this point, upstream error with retry
+- States: empty (example location links; since milestone 12, the recent locations below them), no geocode match, outside NWS coverage, no forecast for this point, no radar for this point, upstream error with retry
 - Footer: OpenStreetMap, OpenFreeMap / OpenMapTiles, and NOAA / NWS attribution; "not an official NWS product" disclaimer
 - `robots.ts` disallowing `/?q=`; per-IP rate limit; security headers
 - Responsive layout, dark mode, deployed to a live URL
 
 **Stretch**
-- Recent locations in `localStorage`
 - Compare two locations side by side
 
 **Non-goals:** accounts, database, saved server-side state, non-US forecasts, autocomplete, push notifications.
@@ -283,13 +283,14 @@ Commit `.env.example` only. Startup fails fast if `NWS_USER_AGENT` or `NWS_API_K
 | 9 | Census fallback geocoder for street addresses; MRMS map for the Alaska, Hawaii, Caribbean, and Guam mosaics; 1 req/s queue on Nominatim | A street address Nominatim misses, or answers with the street alone, resolves through Census; a Honolulu location draws the map with `hawaii_bref_qcd` tiles; a point outside every mosaic still gets the station loop |
 | 10 | Radar loop: Play / Pause and a frame slider over at most 10 frames from the last hour | Play steps through the frames with the label following; Pause and the slider hold a frame; an untouched map requests only the newest frame; a hidden tab or an off-screen map stops the loop |
 | 11 | Per-location metadata (`generateMetadata`) and the `/og` image route | A result URL fetched as `facebookexternalhit` has the place in `<title>` and `og:image` in `<head>`; `/og?q=` returns a 1200×630 PNG naming the place, and the generic card for input that does not resolve |
+| 12 | Recent locations: the last 5 resolved locations in `localStorage`, listed on the empty and no-match states, with a Clear button | A visited location is listed on the next visit to `/`, newest first, at most 5, with no duplicate for a repeat visit; Clear empties the list; with storage blocked the page renders as before, with no list and no error |
 
-Estimate: 2 to 3 days for milestones 0-7; milestones 8 to 11 are a day or less each.
+Estimate: 2 to 3 days for milestones 0-7; milestones 8 to 12 are a day or less each.
 
 ## 9. Testing
 
-- **Unit (Vitest):** `parse.ts`, `group-days.ts` (day-start and night-start cases), `units.ts`, Zod schemas against fixtures, geocode ranking, `time.ts`, observation freshness selection, NWS client timeout / retry / keyless fallback, `frame-time.ts` against recorded `GetCapabilities` fixtures (valid, `time` dimension missing, malformed) including the frame list and the loop's frame choice, `radar/loop.ts` (every transition of the loop reducer), `radar/source.ts` (map, loop, none; tile URLs).
-- **E2E (Playwright):** upstream mocked with MSW on the server (`MOCK_UPSTREAM=1`), since server-side fetches are invisible to `page.route`. Specs: search by city, ZIP, coordinates; non-US query shows coverage state; one panel failing leaves the others rendered.
+- **Unit (Vitest):** `parse.ts`, `location/recent.ts` (order, case-insensitive dedupe, cap, parsing of stored text), `group-days.ts` (day-start and night-start cases), `units.ts`, Zod schemas against fixtures, geocode ranking, `time.ts`, observation freshness selection, NWS client timeout / retry / keyless fallback, `frame-time.ts` against recorded `GetCapabilities` fixtures (valid, `time` dimension missing, malformed) including the frame list and the loop's frame choice, `radar/loop.ts` (every transition of the loop reducer), `radar/source.ts` (map, loop, none; tile URLs).
+- **E2E (Playwright):** upstream mocked with MSW on the server (`MOCK_UPSTREAM=1`), since server-side fetches are invisible to `page.route`. Specs: search by city, ZIP, coordinates; non-US query shows coverage state; one panel failing leaves the others rendered; recent locations (listed after a visit, newest first and capped at 5, no duplicate for a repeat visit, shown on the no-match state, Clear, `?units=si` kept on the links, and storage blocked).
   - MSW runs inside the Next server process, so specs cannot swap handlers per test. Failure cases are fixture locations hard-wired to fail (for example, one coordinate whose forecast returns 500). A latitude picks the scenario (`e2e/mocks/handlers.ts`): active alerts, marine point, Honolulu zone, hourly forecast failing twice, hourly forecast delayed 3 s, stale stations, nearest station answering 500, no radar station. Each coordinate pair in a scenario gets its own grid cell, so a retried spec uses a new longitude for a cold cache.
   - The recorded observation is re-stamped to 10 minutes old on each mocked request, since the panel only shows a reading under 90 minutes old. Forecast fixtures keep their recorded times, so specs assert exact labels per zone.
   - `'use cache'` holds mocked responses across specs, so each spec uses its own coordinates.

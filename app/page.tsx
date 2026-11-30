@@ -21,9 +21,11 @@ import {
   HourlyChartSkeleton,
 } from "@/components/panels/hourly-chart";
 import { Radar, RadarSkeleton } from "@/components/panels/radar";
+import { RecordRecent } from "@/components/recent-locations.client";
 import { QueryBoundary } from "@/components/query-boundary";
 import { EmptyState, NoMatch, OutsideCoverage } from "@/components/states";
 import { placeHeading, shortenQuery } from "@/lib/location/display";
+import { recentEntry } from "@/lib/location/recent";
 import { firstQuery, resolveLocationOnce } from "@/lib/location/resolve";
 import { locationMetadata, sharePlace } from "@/lib/location/share";
 import { getPoint } from "@/lib/nws/points";
@@ -96,6 +98,9 @@ async function Dashboard({ searchParams }: { searchParams: SearchParams }) {
   const now = Date.now();
   return (
     <>
+      <RecordRecent
+        {...recentEntry(firstQuery(q) ?? "", placeHeading(location, place))}
+      />
       <LocationHeader
         location={location}
         point={result.point}

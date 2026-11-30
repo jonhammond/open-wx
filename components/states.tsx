@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { RecentLocations } from "@/components/recent-locations.client";
 import { locationHref, type PlaceHeading } from "@/lib/location/display";
 import type { Units } from "@/lib/units";
 
@@ -14,10 +15,12 @@ const EXAMPLES = [
 function State({
   title,
   units,
+  recent = false,
   children,
 }: {
   title: string;
   units: Units;
+  recent?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -49,6 +52,7 @@ function State({
           ))}
         </ul>
       </section>
+      {recent && <RecentLocations units={units} />}
     </>
   );
 }
@@ -58,6 +62,7 @@ export function EmptyState({ units }: { units: Units }) {
     <State
       title="Radar, alerts, and a 3-day forecast for any US location"
       units={units}
+      recent
     >
       <p>
         Search by city, ZIP code, street address, or coordinates, or use your
@@ -75,7 +80,7 @@ export function NoMatch({
   units: Units;
 }) {
   return (
-    <State title={`No place matches “${query}”`} units={units}>
+    <State title={`No place matches “${query}”`} units={units} recent>
       <p>
         Check the spelling, or search by ZIP code or by coordinates such as
         42.8864, -78.8784.
