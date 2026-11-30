@@ -74,11 +74,11 @@ Mobile run against the production deployment, `/?q=Buffalo, NY`, Lighthouse 13.6
 
 | Performance | Accessibility | Best Practices | SEO |
 |---|---|---|---|
-| 98 | 100 | 100 | 66 |
+| 97 | 100 | 100 | 63 |
 
-First Contentful Paint 1.0 s, Largest Contentful Paint 2.3 s, Total Blocking Time 50 ms, Cumulative Layout Shift 0.
+First Contentful Paint 1.0 s, Largest Contentful Paint 2.5 s, Total Blocking Time 90 ms, Cumulative Layout Shift 0.
 
-The SEO score is 66 because one audit fails, `is-crawlable`: `robots.txt` blocks result pages on purpose, so crawlers cannot spend the upstream quota. Every other SEO audit passes.
+The SEO score is 63 because one audit fails, `is-crawlable`: `robots.txt` blocks result pages on purpose, so crawlers cannot spend the upstream quota. Every other SEO audit passes.
 
 ## Running it
 
