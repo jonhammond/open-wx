@@ -13,6 +13,8 @@ export type FetchJsonOptions = {
   /** Sent as `User-Agent`. The NWS API key is never passed in here. */
   userAgent: string;
   timeoutMs?: number;
+  /** Off for a lookup the caller can do without. Default: one retry. */
+  retry?: boolean;
   /** Pause before the single retry. */
   retryDelayMs?: number;
   /**
@@ -24,19 +26,20 @@ export type FetchJsonOptions = {
 
 export type Schedule = <T>(send: () => Promise<T>) => Promise<T>;
 
-/** One retry on 5xx or timeout; every other failure throws at once. */
+/** One retry on 5xx or timeout, unless `retry` is off; every other failure throws at once. */
 export async function fetchJson(
   url: URL,
   {
     userAgent,
     timeoutMs = 8000,
+    retry = true,
     retryDelayMs = 1000,
     schedule = (send) => send(),
   }: FetchJsonOptions,
   provider: string,
 ): Promise<unknown> {
   let failure = "";
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < (retry ? 2 : 1); attempt++) {
     if (attempt > 0 && retryDelayMs > 0) await sleep(retryDelayMs);
     try {
       // The timeout starts when the request is sent, not while it is queued.
@@ -75,6 +78,6 @@ export async function fetchJson(
     }
   }
   throw new GeocodeError(
-    `${provider} request failed after a retry: ${failure}`,
+    `${provider} request failed${retry ? " after a retry" : ""}: ${failure}`,
   );
 }

@@ -115,6 +115,19 @@ describe("Census geocoder", () => {
     expect(requests).toHaveLength(2);
   });
 
+  it("makes one attempt when retry is off", async () => {
+    const requests = census(() => HttpResponse.json({}, { status: 503 }));
+    const once = createCensusGeocoder({
+      userAgent: USER_AGENT,
+      timeoutMs: 50,
+      retry: false,
+    });
+    await expect(once.geocode(text("1 Main"))).rejects.toThrow(
+      "Census geocoder request failed: status 503",
+    );
+    expect(requests).toHaveLength(1);
+  });
+
   it("does not put the query in an error message", async () => {
     census(() => HttpResponse.json({}, { status: 400 }));
     await expect(geocoder.geocode(text("12 Secret Lane"))).rejects.toSatisfy(

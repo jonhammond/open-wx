@@ -17,6 +17,7 @@ import {
   isStreetAddress,
   withFallback,
   withGeocodeCache,
+  withRefinement,
   type Geocoder,
   type GeocodeResult,
 } from "./geocode";
@@ -509,6 +510,16 @@ describe("withGeocodeCache", () => {
     ]);
   });
 
+  it("builds the key from text no build can change, not the callback's source", async () => {
+    nominatim(json([buffalo]));
+
+    await cached.geocode(text("buffalo"));
+
+    expect([...store.keys()]).toEqual([
+      'function () { [native code] }-geocode-["text","buffalo"]',
+    ]);
+  });
+
   it("caches a genuine empty result", async () => {
     const requests = nominatim(json([]));
 
@@ -680,40 +691,13 @@ describe("withFallback", () => {
     ).rejects.toBe(failure);
   });
 
-  describe("an approximate primary result", () => {
+  it("returns an approximate result as is, leaving it to withRefinement", async () => {
     const rough: GeocodeResult = { ...ok, approximate: true };
-    const precise: GeocodeResult = {
-      status: "ok",
-      place: { lat: 3, lon: 4, name: "Precise" },
-      alternatives: [],
-    };
-
-    it("is replaced by the fallback's match", async () => {
-      expect(
-        await withFallback(stub(rough), stub(precise), always).geocode(query),
-      ).toBe(precise);
-    });
-
-    it("is kept when the fallback finds nothing or throws", async () => {
-      expect(
-        await withFallback(stub(rough), stub(miss), always).geocode(query),
-      ).toBe(rough);
-      expect(
-        await withFallback(
-          stub(rough),
-          stub(new GeocodeError("fallback down")),
-          always,
-        ).geocode(query),
-      ).toBe(rough);
-    });
-
-    it("is returned without asking the fallback for an ineligible query", async () => {
-      const fallback = stub(precise);
-      expect(
-        await withFallback(stub(rough), fallback, () => false).geocode(query),
-      ).toBe(rough);
-      expect(fallback.geocode).not.toHaveBeenCalled();
-    });
+    const fallback = stub(ok);
+    expect(await withFallback(stub(rough), fallback, always).geocode(query)).toBe(
+      rough,
+    );
+    expect(fallback.geocode).not.toHaveBeenCalled();
   });
 
   it("rethrows the fallback error when the primary returned no-match", async () => {
@@ -737,6 +721,90 @@ describe("withFallback", () => {
       );
       await expect(cached.geocode(query)).rejects.toThrow("fallback down");
       expect(await cached.geocode(query)).toEqual(ok);
+    });
+  });
+});
+
+describe("withRefinement", () => {
+  const rough: GeocodeResult = {
+    status: "ok",
+    place: { lat: 1, lon: 2, name: "Main Street" },
+    alternatives: [],
+    approximate: true,
+  };
+  const precise: GeocodeResult = {
+    status: "ok",
+    place: { lat: 3, lon: 4, name: "1 Main St" },
+    alternatives: [],
+  };
+  const miss: GeocodeResult = { status: "no-match" };
+  const stub = (outcome: GeocodeResult | Error) => {
+    const geocode = vi.fn(async () => {
+      if (outcome instanceof Error) throw outcome;
+      return outcome;
+    });
+    return { geocode } satisfies Geocoder;
+  };
+  const query = text("1 secret lane");
+  const quiet = () => {};
+
+  it("replaces an approximate place with the refiner's match", async () => {
+    expect(
+      await withRefinement(stub(rough), stub(precise), quiet).geocode(query),
+    ).toBe(precise);
+  });
+
+  it("keeps the approximate place when the refiner finds nothing", async () => {
+    expect(
+      await withRefinement(stub(rough), stub(miss), quiet).geocode(query),
+    ).toBe(rough);
+  });
+
+  it("keeps the approximate place and warns, without the query, when the refiner throws", async () => {
+    const warn = vi.fn();
+    expect(
+      await withRefinement(
+        stub(rough),
+        stub(new GeocodeError("Census geocoder request failed: timeout")),
+        warn,
+      ).geocode(query),
+    ).toBe(rough);
+    expect(warn).toHaveBeenCalledOnce();
+    expect(warn.mock.calls[0][0]).toContain("request failed: timeout");
+    expect(warn.mock.calls[0][0]).not.toContain("secret");
+  });
+
+  it("does not ask the refiner about an exact place or a miss", async () => {
+    const refiner = stub(precise);
+    expect(
+      await withRefinement(stub(precise), refiner, quiet).geocode(query),
+    ).toBe(precise);
+    expect(await withRefinement(stub(miss), refiner, quiet).geocode(query)).toBe(
+      miss,
+    );
+    expect(refiner.geocode).not.toHaveBeenCalled();
+  });
+
+  describe("with each side cached", () => {
+    useIncrementalCacheStore();
+
+    it("asks the refiner again after a failure, and the base only once", async () => {
+      const base = stub(rough);
+      const refine = vi
+        .fn<Geocoder["geocode"]>()
+        .mockRejectedValueOnce(new GeocodeError("refiner down"))
+        .mockResolvedValue(precise);
+      const geocoder = withRefinement(
+        withGeocodeCache(base),
+        withGeocodeCache({ geocode: refine }, "geocode-refine"),
+        quiet,
+      );
+
+      expect(await geocoder.geocode(query)).toEqual(rough);
+      expect(await geocoder.geocode(query)).toEqual(precise);
+      expect(await geocoder.geocode(query)).toEqual(precise);
+      expect(base.geocode).toHaveBeenCalledOnce();
+      expect(refine).toHaveBeenCalledTimes(2);
     });
   });
 });
