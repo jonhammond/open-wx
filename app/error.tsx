@@ -6,7 +6,7 @@ import { ErrorMessage } from "@/components/error-boundary";
 // segment, which a server-component failure needs.
 export default function PageError({ retry }: { retry: () => void }) {
   return (
-    <main>
+    <main id="main">
       <ErrorMessage title="This page could not be loaded" retry={retry} />
     </main>
   );

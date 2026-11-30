@@ -32,7 +32,7 @@ type SearchParams = PageProps<"/">["searchParams"];
 export default function Home({ searchParams }: PageProps<"/">) {
   const skeleton = <LocationHeaderSkeleton />;
   return (
-    <main>
+    <main id="main">
       <Suspense fallback={skeleton}>
         <QueryBoundary
           fallback={skeleton}

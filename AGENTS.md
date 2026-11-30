@@ -47,6 +47,7 @@ Check Next 16.4 and MapLibre 6 APIs against current docs before writing code; do
 - An error thrown inside a `'use cache'` function reaches its caller as a generic `Error`; only `digest` survives. `NwsError` puts the HTTP status in its `digest`, and code outside the cache reads it with `httpStatusOf` (`lib/nws/client.ts`), never `instanceof` or `.status`.
 - Radar is fetched by the browser, not the server: the MapLibre basemap (OpenFreeMap), MRMS WMS tiles and `GetCapabilities` (`opengeo.ncep.noaa.gov`), and the RIDGE loop GIF (`radar.weather.gov`). URLs and the map/loop/none choice are in `lib/radar/source.ts`; frame-time parsing and the label are in `lib/radar/frame-time.ts`.
 - E2E specs import `test` and `expect` from `e2e/test.ts`, not `@playwright/test`: it answers the basemap, WMS, and loop hosts with `page.route`, since MSW in the server never sees browser requests.
+- Security headers, including the enforced Content-Security-Policy, are set in `next.config.ts` `headers()`. No nonce: it would rule out the prerendered shell. A new host the browser contacts needs a CSP entry there; the E2E fixture (`e2e/test.ts`) fails any spec whose page logs a CSP violation.
 - The per-IP rate limit is a Vercel Firewall rule, not code: path `/` with `q` present, 20 requests per 60 s per IP, then 429. There is no `proxy.ts`. Links to `/?q=` set `prefetch={false}`, so they do not spend the limit or upstream calls.
 
 ## Design
@@ -54,7 +55,7 @@ Check Next 16.4 and MapLibre 6 APIs against current docs before writing code; do
 - Each panel is a `Suspense` boundary with a skeleton plus an error boundary with retry. One panel failing must not affect the others. Error boundaries come from `catchError` (`next/error`) and retry with `retry()`. Anything that depends on `?q=` sits in a boundary keyed by the query (`components/query-boundary.tsx`).
 - US customary units. Responsive layout. Dark mode.
 - Typeface: Avenir from the system font stack (`Avenir, "Avenir Next", "Segoe UI", system-ui, sans-serif`), with `"Avenir Next Condensed"` first for the large temperature. No webfont files, `next/font`, or font requests.
-- Accessibility: data-table alternative for the chart, alert severity not conveyed by color alone, text alternative for the radar.
+- Accessibility: data-table alternative for the chart, alert severity not conveyed by color alone, text alternative for the radar, a skip link to `#main` (every `<main>` carries that id).
 - Footer carries OpenStreetMap, OpenFreeMap / OpenMapTiles, and NOAA / NWS attribution and the "not an official NWS product" disclaimer.
 - Target: Lighthouse 95+ in all four categories on a `/?q=` result page.
 

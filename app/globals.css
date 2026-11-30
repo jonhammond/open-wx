@@ -96,6 +96,23 @@
 }
 
 @layer components {
+  /* Off screen until it takes keyboard focus. */
+  .skip-link {
+    position: absolute;
+    left: 16px;
+    top: -100px;
+    z-index: 10;
+    padding: 8px 14px;
+    border-radius: 6px;
+    background: var(--accent);
+    color: var(--accent-ink);
+    font-weight: 600;
+  }
+
+  .skip-link:focus {
+    top: 12px;
+  }
+
   /* Dashboard grid. On a wide screen the radar takes the right column. */
   .dash {
     display: grid;
@@ -173,5 +190,33 @@
   .btn-primary:hover {
     background: var(--accent);
     filter: brightness(1.08);
+  }
+}
+
+/* MapLibre ships light controls only. Unlayered and one class more specific
+   than maplibre-gl.css, so these win whichever stylesheet loads last. */
+@media (prefers-color-scheme: dark) {
+  .maplibregl-map .maplibregl-ctrl-attrib,
+  .maplibregl-map .maplibregl-ctrl-attrib.maplibregl-compact {
+    background-color: var(--chip);
+    color: var(--text);
+  }
+
+  .maplibregl-map .maplibregl-ctrl-attrib a {
+    color: var(--text);
+  }
+
+  .maplibregl-map .maplibregl-ctrl-group {
+    background: var(--surface-2);
+  }
+
+  .maplibregl-map .maplibregl-ctrl-group button + button {
+    border-top-color: var(--line);
+  }
+
+  /* The icons are dark SVG backgrounds. */
+  .maplibregl-map .maplibregl-ctrl-group button .maplibregl-ctrl-icon,
+  .maplibregl-map .maplibregl-ctrl-attrib-button {
+    filter: invert(1);
   }
 }
