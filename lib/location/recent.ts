@@ -1,4 +1,3 @@
-import { z } from "zod";
 import type { PlaceHeading } from "./display";
 import { MAX_QUERY_LENGTH } from "./parse";
 
@@ -15,13 +14,25 @@ export type RecentLocation = {
   detail: string | null;
 };
 
-const schema = z.array(
-  z.object({
-    q: z.string().min(1).max(MAX_QUERY_LENGTH),
-    title: z.string().min(1).max(200),
-    detail: z.string().min(1).max(200).nullable(),
-  }),
-);
+const MAX_NAME_LENGTH = 200;
+
+const isText = (value: unknown, max: number): value is string =>
+  typeof value === "string" && value.length >= 1 && value.length <= max;
+
+/**
+ * Checked by hand, not with Zod: this module runs in the browser, where Zod
+ * would add its whole runtime to the bundle and probe `Function("")`, which
+ * the Content-Security-Policy blocks and reports.
+ */
+function toRecent(value: unknown): RecentLocation | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { q, title, detail } = value as Record<string, unknown>;
+  if (!isText(q, MAX_QUERY_LENGTH) || !isText(title, MAX_NAME_LENGTH)) {
+    return null;
+  }
+  if (detail !== null && !isText(detail, MAX_NAME_LENGTH)) return null;
+  return { q, title, detail };
+}
 
 /**
  * The entry for a visit. The geocoder ends a US name with the country, which
@@ -63,11 +74,19 @@ function samePlace(a: RecentLocation, b: RecentLocation): boolean {
   );
 }
 
+/** The stored list, or `[]` when any part of it is not what this app wrote. */
 export function parseRecent(raw: string | null): RecentLocation[] {
   if (raw === null) return [];
   try {
-    const parsed = schema.safeParse(JSON.parse(raw));
-    return parsed.success ? parsed.data.slice(0, RECENT_MAX) : [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const list: RecentLocation[] = [];
+    for (const item of parsed) {
+      const entry = toRecent(item);
+      if (entry === null) return [];
+      list.push(entry);
+    }
+    return list.slice(0, RECENT_MAX);
   } catch {
     return [];
   }

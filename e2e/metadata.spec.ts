@@ -56,6 +56,42 @@ test("the home page and a no-match page use the default title and image", async 
   }
 });
 
+// The description is a hand-written tag in the layout, so it is in the
+// prerendered head for every client. Metadata that set `description` too
+// would add a second tag, which nothing else reports.
+test("every client gets exactly one description tag, in the head", async ({
+  request,
+}) => {
+  const paths = ["/", `/?q=${enc(PLACE)}`, `/?q=${enc(PLACE)}&vs=80202`];
+  const agents = ["Mozilla/5.0 Chrome/140.0.0.0", "facebookexternalhit/1.1"];
+  for (const path of paths) {
+    for (const agent of agents) {
+      const response = await request.get(path, {
+        headers: { "user-agent": agent },
+      });
+      const html = await response.text();
+      const head = html.slice(0, html.indexOf("</head>"));
+      const tags = (text: string) =>
+        text.match(/<meta name="description"/g)?.length ?? 0;
+      expect(tags(head), `${agent} ${path} head`).toBe(1);
+      expect(tags(html), `${agent} ${path} document`).toBe(1);
+    }
+  }
+});
+
+test("a link preview still describes the place", async ({ request }) => {
+  const response = await request.get(`/?q=${enc(PLACE)}`, {
+    headers: { "user-agent": "facebookexternalhit/1.1" },
+  });
+  const html = await response.text();
+  expect(html).toContain(
+    `<meta property="og:description" content="Live radar, current conditions, active alerts, and a 3-day forecast for ${PLACE_NAME}."`,
+  );
+  expect(html).toContain(
+    `<meta name="twitter:description" content="Live radar, current conditions, active alerts, and a 3-day forecast for ${PLACE_NAME}."`,
+  );
+});
+
 test("an HTML-limited bot gets the image tag in the head", async ({
   request,
 }) => {

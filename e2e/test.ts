@@ -57,6 +57,15 @@ export const test = base.extend({
         cspViolations.push(message.text());
       }
     });
+    // Chrome reports some violations (a blocked `eval` inside try/catch) as a
+    // DOM event only, with nothing in the console, so the event is relayed.
+    await page.addInitScript(() => {
+      document.addEventListener("securitypolicyviolation", (event) => {
+        console.error(
+          `Content Security Policy violation: ${event.violatedDirective} blocked ${event.blockedURI} in ${event.sourceFile}`,
+        );
+      });
+    });
     // An empty style: the map loads and draws the radar layer over nothing.
     await page.route(BASEMAP_HOST, (route) =>
       route.fulfill({

@@ -10,7 +10,7 @@ const DESCRIPTION =
 export const metadata: Metadata = {
   metadataBase: new URL("https://open-wx.jonhammond.org"),
   title: "open-wx",
-  description: DESCRIPTION,
+  // No `description`: see the tag in `RootLayout`.
   alternates: { canonical: "/" },
   openGraph: {
     type: "website",
@@ -35,6 +35,14 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" className="h-full antialiased">
+      {/* Written by hand, against the Metadata API's advice: this page's
+          metadata depends on `?q=`, so Next streams all of it into <body> for
+          browsers, and a description there fails Lighthouse's audit. This tag
+          is static, so it is in the prerendered head for every client. No
+          metadata may set `description`: Next would add a second tag. */}
+      <head>
+        <meta name="description" content={DESCRIPTION} />
+      </head>
       <body className="min-h-full">
         <a href="#main" className="skip-link">
           Skip to content
