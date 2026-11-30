@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { getGeocoder, type Geocoder, type Place } from "./geocode";
 import { parseQuery } from "./parse";
 
@@ -46,4 +47,19 @@ export async function resolveLocation(
       };
     }
   }
+}
+
+/**
+ * One lookup per request for `generateMetadata` and the page. `cache()`
+ * compares arguments by identity, so the key is the first `q` as a string.
+ */
+export const resolveLocationOnce = cache((q: string | undefined) =>
+  resolveLocation(q),
+);
+
+/** The first `?q=` value, which is the one `parseQuery` reads. */
+export function firstQuery(
+  q: string | string[] | undefined,
+): string | undefined {
+  return Array.isArray(q) ? q[0] : q;
 }

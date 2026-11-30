@@ -18,7 +18,9 @@ export const metadata: Metadata = {
     title: "open-wx",
     description: DESCRIPTION,
     url: "/",
+    images: [{ url: "/og", width: 1200, height: 630, alt: "open-wx" }],
   },
+  twitter: { card: "summary_large_image" },
 };
 
 // `--bg` in globals.css, so the browser chrome matches the page in each scheme.
