@@ -28,6 +28,16 @@ const capabilities = readFileSync(
 export const capabilitiesAt = (time: string) =>
   capabilities.replace(`default="${RECORDED_FRAME}"`, `default="${time}"`);
 
+/**
+ * The recorded document with the `time` dimension listing `times` (ascending)
+ * and the last of them as its default.
+ */
+export const capabilitiesWith = (times: string[]) =>
+  capabilities.replace(
+    /(<Dimension name="time" default=")[^"]*(" [^>]*>)[^<]*(<\/Dimension>)/,
+    `$1${times.at(-1)}$2${times.join(",")}$3`,
+  );
+
 const CORS = { "access-control-allow-origin": "*" };
 
 const BLANK_PNG = Buffer.from(

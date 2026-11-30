@@ -1,6 +1,7 @@
 import { HONOLULU_LAT, NO_RADAR_LAT } from "./mocks/handlers";
 import {
   capabilitiesAt,
+  capabilitiesWith,
   expect,
   RECORDED_FRAME,
   test,
@@ -13,6 +14,26 @@ import {
 // after that frame, so the label does not depend on when the run happens.
 
 const NEXT_FRAME = "2026-11-30T00:15:58Z";
+
+// The ten frames of the recorded loop: the last frame of each 6-minute slot of
+// the clock from 23:18 to 00:12 UTC, then the newest as the document names it.
+const LOOP_TIMES = [
+  "2026-11-29T23:22:04.000Z",
+  "2026-11-29T23:28:01.000Z",
+  "2026-11-29T23:34:17.000Z",
+  "2026-11-29T23:40:11.000Z",
+  "2026-11-29T23:46:11.000Z",
+  "2026-11-29T23:52:00.000Z",
+  "2026-11-29T23:57:59.000Z",
+  "2026-11-30T00:04:16.000Z",
+  "2026-11-30T00:09:54.000Z",
+  RECORDED_FRAME,
+];
+
+const playButton = (page: Page) =>
+  page.getByRole("button", { name: "Play radar loop" });
+const slider = (page: Page) =>
+  page.getByRole("slider", { name: "Radar frame" });
 
 const radar = (page: Page) =>
   page.getByRole("region", { name: "Radar", exact: true });
@@ -93,6 +114,161 @@ test.describe("the radar map", () => {
     await page.goto("/?q=40.04,-95.04");
 
     await expect(radar(page)).toContainText("Radar at 6:13 PM CST, delayed");
+  });
+
+  test("offers a paused loop that has requested only the newest frame", async ({
+    page,
+  }) => {
+    await page.clock.setFixedTime("2026-11-30T00:16:00Z");
+    const tiles = tileRequests(page);
+    await page.goto("/?q=40.08,-95.08");
+
+    await expect(playButton(page)).toHaveAttribute("aria-pressed", "false");
+    await expect(slider(page)).toHaveAttribute("max", "9");
+    await expect(slider(page)).toHaveValue("9");
+    await expect(slider(page)).toHaveAttribute(
+      "aria-valuetext",
+      "Radar at 6:13 PM CST",
+    );
+    await expect.poll(() => tiles.length).toBeGreaterThan(0);
+    expect(new Set(tiles.map((tile) => tile.get("TIME")))).toEqual(
+      new Set([RECORDED_FRAME]),
+    );
+  });
+
+  test("Play requests all ten loop frames and moves off the newest", async ({
+    page,
+  }) => {
+    await page.clock.setFixedTime("2026-11-30T00:16:00Z");
+    const tiles = tileRequests(page);
+    await page.goto("/?q=40.09,-95.09");
+    await expect(slider(page)).toHaveValue("9");
+
+    await playButton(page).click();
+    await expect(playButton(page)).toHaveAttribute("aria-pressed", "true");
+    await expect
+      .poll(() => new Set(tiles.map((tile) => tile.get("TIME"))))
+      .toEqual(new Set(LOOP_TIMES));
+    await expect.poll(() => slider(page).inputValue()).not.toBe("9");
+  });
+
+  test("Pause leaves the frame and its label where they are", async ({
+    page,
+  }) => {
+    await page.clock.setFixedTime("2026-11-30T00:16:00Z");
+    await page.goto("/?q=40.10,-95.10");
+    await expect(slider(page)).toHaveValue("9");
+
+    await playButton(page).click();
+    await expect.poll(() => slider(page).inputValue()).not.toBe("9");
+    await playButton(page).click();
+    await expect(playButton(page)).toHaveAttribute("aria-pressed", "false");
+
+    const value = await slider(page).inputValue();
+    const text = await slider(page).getAttribute("aria-valuetext");
+    await expect(radar(page)).toContainText(text ?? "");
+    await page.waitForTimeout(1000);
+    await expect(slider(page)).toHaveValue(value);
+    await expect(slider(page)).toHaveAttribute("aria-valuetext", text ?? "");
+    await expect(radar(page)).toContainText(text ?? "");
+  });
+
+  test("scrubbing shows and requests a frame without playing", async ({
+    page,
+  }) => {
+    await page.clock.setFixedTime("2026-11-30T00:16:00Z");
+    const tiles = tileRequests(page);
+    await page.goto("/?q=40.11,-95.11");
+    await expect(slider(page)).toHaveValue("9");
+
+    await slider(page).fill("0");
+    await expect(radar(page)).toContainText("Radar at 5:22 PM CST");
+    await expect(slider(page)).toHaveAttribute(
+      "aria-valuetext",
+      "Radar at 5:22 PM CST",
+    );
+    await expect(playButton(page)).toHaveAttribute("aria-pressed", "false");
+    await expect
+      .poll(() => tiles.some((tile) => tile.get("TIME") === LOOP_TIMES[0]))
+      .toBe(true);
+    await expect(map(page)).toBeVisible();
+
+    await slider(page).fill("9");
+    await expect(radar(page)).toContainText("Radar at 6:13 PM CST");
+    await expect(slider(page)).toHaveAttribute(
+      "aria-valuetext",
+      "Radar at 6:13 PM CST",
+    );
+  });
+
+  test("the label follows the frame the slider is on", async ({ page }) => {
+    await page.route(/request=GetCapabilities/, (route) =>
+      route.fulfill({
+        headers: { "access-control-allow-origin": "*" },
+        contentType: "text/xml",
+        body: capabilitiesWith([
+          "2026-11-30T00:00:30.000Z",
+          "2026-11-30T00:07:10.000Z",
+          "2026-11-30T00:13:57.000Z",
+        ]),
+      }),
+    );
+    await page.clock.setFixedTime("2026-11-30T00:16:00Z");
+    await page.goto("/?q=40.12,-95.12");
+    await expect(slider(page)).toHaveAttribute("max", "2");
+
+    for (const [value, label] of [
+      ["0", "Radar at 6:00 PM CST"],
+      ["1", "Radar at 6:07 PM CST"],
+      ["2", "Radar at 6:13 PM CST"],
+    ]) {
+      await slider(page).fill(value);
+      await expect(radar(page)).toContainText(label);
+      await expect(slider(page)).toHaveAttribute("aria-valuetext", label);
+    }
+  });
+
+  test("stops playing when the radar leaves the screen", async ({ page }) => {
+    await page.clock.setFixedTime("2026-11-30T00:16:00Z");
+    await page.goto("/?q=40.13,-95.13");
+    await expect(slider(page)).toHaveValue("9");
+
+    await playButton(page).click();
+    await expect(playButton(page)).toHaveAttribute("aria-pressed", "true");
+    await expect.poll(() => slider(page).inputValue()).not.toBe("9");
+
+    await map(page).evaluate((element) => {
+      window.scrollBy(0, element.getBoundingClientRect().bottom + 200);
+    });
+    await expect(playButton(page)).toHaveAttribute("aria-pressed", "false");
+    await expect(radar(page)).toContainText("Radar at 6:13 PM CST");
+    await expect(slider(page)).toHaveValue("9");
+  });
+
+  test("moving the map with the loop paused requests only the frame on screen", async ({
+    page,
+  }) => {
+    await page.clock.setFixedTime("2026-11-30T00:16:00Z");
+    const tiles = tileRequests(page);
+    await page.goto("/?q=40.14,-95.14");
+    await expect(slider(page)).toHaveValue("9");
+
+    await playButton(page).click();
+    await expect.poll(() => slider(page).inputValue()).not.toBe("9");
+    await playButton(page).click();
+    await expect(playButton(page)).toHaveAttribute("aria-pressed", "false");
+    const value = await slider(page).inputValue();
+    const text = await slider(page).getAttribute("aria-valuetext");
+    const before = tiles.length;
+
+    await page.getByRole("button", { name: "Zoom in" }).click();
+    await expect.poll(() => tiles.length).toBeGreaterThan(before);
+    await expect(slider(page)).toHaveValue(value);
+    await expect(slider(page)).toHaveAttribute("aria-valuetext", text ?? "");
+    await expect(radar(page)).toContainText(text ?? "");
+    expect(
+      new Set(tiles.slice(before).map((tile) => tile.get("TIME"))),
+    ).toEqual(new Set([LOOP_TIMES[Number(value)]]));
   });
 
   test("still draws, labeled Latest radar, when the frame time cannot be read", async ({

@@ -10,6 +10,7 @@ Weather dashboard for any US location: live radar, current conditions, active al
 
 - Takes a city, ZIP code, street address, `lat,lon` pair, or the browser's location. The location lives in one URL parameter (`?q=`), so every result is a shareable link.
 - Renders five panels that load and fail independently: alerts, current conditions, 3-day forecast, hourly chart, and radar.
+- Plays the last hour of radar as a loop on request, with a slider to pick a frame. Until then the map shows the newest frame only.
 - Shows every time in the location's time zone, not the viewer's or the server's.
 - Covers the US and its territories, which is the extent of National Weather Service data. A query elsewhere gets an "outside coverage" state, not an error.
 
@@ -45,6 +46,8 @@ Caching is per data type, on the server, and only for successful responses:
 **Radar in the browser, everything else on the server.** NWS requires an identifying `User-Agent`, which a browser cannot set, so those calls have to run server-side. The radar hosts allow cross-origin requests, so the browser fetches tiles directly and the server never proxies imagery. The cost is a WebGL map dependency (a 291 KB chunk), which loads only when the radar's box nears the viewport.
 
 **The radar label is the frame's capture time, not a refresh time.** The browser reads the newest frame time from the WMS `GetCapabilities` document and pins every tile request to it. A "refreshed at" label would overstate freshness whenever the radar feed lags. A frame more than 15 minutes old is labeled as delayed, and if the frame time cannot be read the map still draws with a plain "Latest radar" label.
+
+**The radar loop loads nothing until it is asked for.** NOAA's tile server is free and shared, so the map mounts only the newest frame. Play adds at most ten frames from the last hour, each a raster layer at opacity 0 that MapLibre preloads, and the loop switches frames by opacity. The frames sit on a fixed 6-minute grid: a new frame from NOAA then replaces one tile set where a sliding window would replace all ten. The cost is uneven spacing between the last two frames. A pan or zoom while paused drops the hidden frames, so it costs one tile set, and the loop stops when the tab is hidden or the map scrolls out of view.
 
 **Two cache stores.** NWS data uses Next's `'use cache: remote'`, which is shared across function instances but emptied on every deploy. That is fine for lifetimes of a day or less. The 30-day geocode cache uses `unstable_cache`, which survives deploys, because it is what keeps the app inside Nominatim's 1 request per second policy.
 
@@ -90,7 +93,7 @@ npm run dev
 
 ## Testing
 
-- **Unit:** input parsing, geocode ranking, schema parsing against recorded NWS responses, time formatting, observation selection, the client's timeout and retry behavior, and radar frame-time parsing.
+- **Unit:** input parsing, geocode ranking, schema parsing against recorded NWS responses, time formatting, observation selection, the client's timeout and retry behavior, radar frame-time parsing, and the radar loop's frame choice and state transitions.
 - **End to end:** Playwright drives a production build. MSW runs inside the Next.js server and answers the NWS, Nominatim, and Census calls from recorded fixtures, so a run never reaches the real services. The browser-side radar and basemap requests are answered with Playwright routes. Failure cases are fixture locations wired to fail, slow down, or go stale.
 - **CI:** GitHub Actions runs lint, typecheck, unit, and E2E on every pull request and on `main`.
 

@@ -32,6 +32,76 @@ export function parseFrameTime(xml: string): string | null {
   return null;
 }
 
+/** The time dimension's tag and the text up to its closing tag. */
+function timeDimension(xml: string): string | null {
+  for (const match of xml.matchAll(DIMENSION_TAG)) {
+    if (attribute(match[0], "name") !== "time") continue;
+    const start = match.index + match[0].length;
+    const end = xml.indexOf("</Dimension>", start);
+    return end === -1 ? null : xml.slice(start, end);
+  }
+  return null;
+}
+
+/** Every frame time the `time` dimension lists, oldest first, as sent. */
+export function parseFrameTimes(xml: string): string[] {
+  const content = timeDimension(xml);
+  if (content === null) return [];
+  const times = content.split(",").map((value) => value.trim());
+  let previous = -Infinity;
+  for (const time of times) {
+    const instant = UTC_INSTANT.test(time) ? Date.parse(time) : NaN;
+    if (Number.isNaN(instant) || instant <= previous) return [];
+    previous = instant;
+  }
+  return times;
+}
+
+const LOOP_FRAMES = 10;
+const BUCKET_MS = 6 * 60 * 1000;
+
+/**
+ * At most 10 of `times` (ascending, as from `parseFrameTimes`) for the loop,
+ * newest last. The others are the last frame of each 6-minute slot of the
+ * clock before the newest's slot. A window that slid with every new frame
+ * would replace all 10 tile sets every 2 minutes while playing; on this grid
+ * only the newest changes, plus one frame every 6 minutes.
+ */
+export function loopFrames(times: string[]): string[] {
+  const newest = times.at(-1);
+  if (newest === undefined) return [];
+  const newestBucket = Math.floor(Date.parse(newest) / BUCKET_MS);
+  const lastIn = new Map<number, string>();
+  for (const time of times.slice(0, -1)) {
+    const bucket = Math.floor(Date.parse(time) / BUCKET_MS);
+    if (bucket < newestBucket) lastIn.set(bucket, time);
+  }
+  const earlier: string[] = [];
+  for (let bucket = newestBucket - (LOOP_FRAMES - 1); bucket < newestBucket; bucket++) {
+    const time = lastIn.get(bucket);
+    if (time !== undefined) earlier.push(time);
+  }
+  return [...earlier, newest];
+}
+
+/** The frames the loop plays, oldest first, ending with `newest` itself. */
+export function loopOf(newest: Frame, times: string[]): Frame[] {
+  const last = times.at(-1);
+  if (
+    !newest.pinned ||
+    last === undefined ||
+    Date.parse(last) !== Date.parse(newest.time)
+  ) {
+    return [newest];
+  }
+  return [
+    ...loopFrames(times)
+      .slice(0, -1)
+      .map((time): Frame => ({ pinned: true, time, delayed: false })),
+    newest,
+  ];
+}
+
 /**
  * What the radar layer shows. Pinned: every tile is requested for one known
  * frame, so the label is that frame's capture time. Unpinned: the frame time
