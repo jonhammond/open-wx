@@ -46,6 +46,14 @@ const COVERED = ["us", "pr", "gu", "vi", "as", "mp"];
 
 const GEOCODE_CACHE_SECONDS = 60 * 60 * 24 * 30;
 
+/**
+ * Part of every geocode cache key. Cached places outlive deploys, so raise
+ * this when a geocoder's output changes (a name format, the ranking, the
+ * rounding): the old entries are then never read again. A test in
+ * `geocode.test.ts` fails when the recorded output changes without it.
+ */
+export const GEOCODE_CACHE_VERSION = 1;
+
 const coordinate = (limit: number) =>
   z
     .string()
@@ -178,16 +186,30 @@ export function createNominatimGeocoder({
  * (`'use cache: remote'` does not). The wrapped call covers fetch plus schema
  * parse, so only a validated result is stored, a genuine empty one included; a
  * call that throws stores nothing.
+ *
+ * `unstable_cache` puts the callback's source text in the key, and minified
+ * source changes between builds. A bound function's text is always
+ * `function () { [native code] }`, so the key is `name`, the version, and the
+ * query, and it survives every deploy. The cost: two caches need different
+ * `name`s, and only a `GEOCODE_CACHE_VERSION` bump drops old entries.
  */
-export function withGeocodeCache(geocoder: Geocoder): Geocoder {
+export function withGeocodeCache(
+  geocoder: Geocoder,
+  name = "geocode",
+): Geocoder {
   const cached = unstable_cache(
-    (kind: GeocodeQuery["kind"], value: string) =>
-      geocoder.geocode({ kind, value }),
-    ["geocode"],
+    lookUp.bind(null, geocoder),
+    [`${name}-v${GEOCODE_CACHE_VERSION}`],
     { revalidate: GEOCODE_CACHE_SECONDS },
   );
   return { geocode: (query) => cached(query.kind, query.value) };
 }
+
+const lookUp = (
+  geocoder: Geocoder,
+  kind: GeocodeQuery["kind"],
+  value: string,
+) => geocoder.geocode({ kind, value });
 
 /** Text queries that start with a house number: "1600 Pennsylvania Ave ...". */
 export function isStreetAddress(query: GeocodeQuery): boolean {
@@ -195,21 +217,15 @@ export function isStreetAddress(query: GeocodeQuery): boolean {
 }
 
 /**
- * Asks `fallback`, for eligible queries only, when `primary` finds nothing,
- * throws, or returns an approximate place.
- *
- * - Approximate place: the fallback's match replaces it; if the fallback
- *   misses or throws, the place stands, since `primary` did confirm it.
- * - Miss or throw: a miss that was not confirmed (a throw on either side) is
- *   rethrown, so the cache wrapper does not store it.
+ * Asks `fallback` when `primary` finds nothing or throws, for eligible queries
+ * only. A miss that was not confirmed (a throw on either side) is rethrown, so
+ * the cache wrapper does not store it.
  */
 export function withFallback(
   primary: Geocoder,
   fallback: Geocoder,
   eligible: (query: GeocodeQuery) => boolean,
 ): Geocoder {
-  const tryFallback = (query: GeocodeQuery) =>
-    fallback.geocode(query).catch(() => undefined);
   return {
     async geocode(query) {
       if (!eligible(query)) return primary.geocode(query);
@@ -218,32 +234,71 @@ export function withFallback(
       try {
         found = await primary.geocode(query);
       } catch (primaryError) {
-        const rescued = await tryFallback(query);
+        const rescued = await fallback.geocode(query).catch(() => undefined);
         if (rescued?.status === "ok") return rescued;
         throw primaryError;
       }
-      if (found.status === "no-match") return fallback.geocode(query);
-      if (!found.approximate) return found;
-
-      const refined = await tryFallback(query);
-      return refined?.status === "ok" ? refined : found;
+      return found.status === "no-match" ? fallback.geocode(query) : found;
     },
   };
 }
 
+/**
+ * Asks `refiner` to improve an approximate place from `base`. Its match
+ * replaces the place; if it misses or throws, the place stands. This sits
+ * outside the cache around `base`, so a refiner failure is not stored with the
+ * place and the next request asks again.
+ */
+export function withRefinement(
+  base: Geocoder,
+  refiner: Geocoder,
+  warn: (message: string) => void = console.warn,
+): Geocoder {
+  return {
+    async geocode(query) {
+      const found = await base.geocode(query);
+      if (found.status !== "ok" || !found.approximate) return found;
+      try {
+        const refined = await refiner.geocode(query);
+        return refined.status === "ok" ? refined : found;
+      } catch (error) {
+        // GeocodeError messages never contain the query.
+        const reason =
+          error instanceof GeocodeError ? error.message : "unexpected error";
+        warn(`Geocoder refinement failed; kept the approximate place: ${reason}`);
+        return found;
+      }
+    },
+  };
+}
+
+/** A refinement is optional, so it gets less time than a lookup and no retry. */
+const REFINE_TIMEOUT_MS = 3000;
+
 let defaultGeocoder: Geocoder | undefined;
 
 /**
- * Server-only. The cached Nominatim geocoder with a Census fallback for
- * street addresses, both identified by `NWS_USER_AGENT`.
+ * Server-only. The cached Nominatim geocoder, with Census as the fallback for
+ * street addresses and as the refiner of street-only answers. Both are
+ * identified by `NWS_USER_AGENT`.
  */
 export function getGeocoder(): Geocoder {
   const userAgent = getEnv().NWS_USER_AGENT;
-  defaultGeocoder ??= withGeocodeCache(
-    withFallback(
-      createNominatimGeocoder({ userAgent }),
-      createCensusGeocoder({ userAgent }),
-      isStreetAddress,
+  defaultGeocoder ??= withRefinement(
+    withGeocodeCache(
+      withFallback(
+        createNominatimGeocoder({ userAgent }),
+        createCensusGeocoder({ userAgent }),
+        isStreetAddress,
+      ),
+    ),
+    withGeocodeCache(
+      createCensusGeocoder({
+        userAgent,
+        timeoutMs: REFINE_TIMEOUT_MS,
+        retry: false,
+      }),
+      "geocode-census",
     ),
   );
   return defaultGeocoder;
