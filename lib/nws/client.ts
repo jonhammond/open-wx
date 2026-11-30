@@ -11,15 +11,41 @@ const API_KEY_HEADER = "API-Key";
  * `gridpoints`, ...) and never the full path, the body, or the API key: a path
  * carries the visitor's coordinates and errors are logged.
  */
+const HTTP_DIGEST = /^nws-http-(\d{3})-/;
+let httpFailures = 0;
+
 export class NwsError extends Error {
   override name = "NwsError";
   /** Status of the last response; unset for a timeout or a network failure. */
   readonly status?: number;
+  /**
+   * Set for an HTTP failure only, and unique per failure. An error thrown
+   * inside a `'use cache'` function reaches the caller as a generic `Error`:
+   * the class, `status`, and the message are gone and only `digest` is kept.
+   * Next uses a digest it is given instead of generating one, so this carries
+   * the status across that boundary. Read it with `httpStatusOf`.
+   */
+  readonly digest?: string;
 
   constructor(message: string, options?: { status?: number; cause?: unknown }) {
     super(message, { cause: options?.cause });
     this.status = options?.status;
+    if (this.status !== undefined) {
+      this.digest = `nws-http-${this.status}-${(httpFailures += 1)}`;
+    }
   }
+}
+
+/**
+ * The HTTP status behind an NWS failure, on either side of a `'use cache'`
+ * boundary. Undefined for a timeout, a network failure, or any other error.
+ */
+export function httpStatusOf(error: unknown): number | undefined {
+  if (error instanceof NwsError) return error.status;
+  const digest =
+    error instanceof Error ? (error as { digest?: unknown }).digest : undefined;
+  const match = typeof digest === "string" ? HTTP_DIGEST.exec(digest) : null;
+  return match ? Number(match[1]) : undefined;
 }
 
 export type NwsClientOptions = {

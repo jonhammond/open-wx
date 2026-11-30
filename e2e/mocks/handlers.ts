@@ -48,11 +48,33 @@ export const HOURLY_DELAY_MS = 3000;
 /** Every station's latest observation is 3 hours old. */
 export const STALE_STATIONS_LAT = 88.5;
 
+/** `/points` names no radar station. */
+export const NO_RADAR_LAT = 82.5;
+
+/**
+ * The nearest station's latest observation always answers 500; the next
+ * station reports normally.
+ */
+export const STATION_DOWN_LAT = 81.5;
+
 /** The scenario is carried to the grid endpoints in the cell's x. */
 const GRID_X: Record<number, number> = {
   [HOURLY_FLAKY_LAT]: 500,
   [HOURLY_SLOW_LAT]: 501,
   [STALE_STATIONS_LAT]: 502,
+  [STATION_DOWN_LAT]: 503,
+};
+
+/** Station lists by scenario; an ID's prefix picks how its observation answers. */
+const SCENARIO_STATIONS: Record<number, { id: string; name: string }[]> = {
+  [GRID_X[STALE_STATIONS_LAT]]: ["STALE1", "STALE2", "STALE3"].map((id) => ({
+    id,
+    name: `Stale Station ${id}`,
+  })),
+  [GRID_X[STATION_DOWN_LAT]]: [
+    { id: "DOWN1", name: "Down Station" },
+    { id: "KOK2", name: "Working Station" },
+  ],
 };
 const DEFAULT_CELL = { x: 31, y: 80 };
 
@@ -150,7 +172,7 @@ export const handlers = [
         gridX: cell.x,
         gridY: cell.y,
         timeZone: lat === HONOLULU_LAT ? HONOLULU_ZONE : "America/Chicago",
-        radarStation: "KTWX",
+        radarStation: lat === NO_RADAR_LAT ? null : "KTWX",
         // The header shows this for coordinate input.
         relativeLocation: {
           properties: {
@@ -181,12 +203,11 @@ export const handlers = [
   }),
 
   http.get(`${GRIDPOINT}/stations`, ({ params }) => {
-    if (cellX(params.cell) !== GRID_X[STALE_STATIONS_LAT]) {
-      return HttpResponse.json(stations);
-    }
+    const scenario = SCENARIO_STATIONS[cellX(params.cell)];
+    if (!scenario) return HttpResponse.json(stations);
     return HttpResponse.json({
-      features: ["STALE1", "STALE2", "STALE3"].map((id) => ({
-        properties: { stationIdentifier: id, name: `Stale Station ${id}` },
+      features: scenario.map(({ id, name }) => ({
+        properties: { stationIdentifier: id, name },
       })),
     });
   }),
@@ -196,6 +217,9 @@ export const handlers = [
   http.get(
     "https://api.weather.gov/stations/:id/observations/latest",
     ({ params }) => {
+      if (String(params.id).startsWith("DOWN")) {
+        return HttpResponse.json({ status: 500 }, { status: 500 });
+      }
       const age = String(params.id).startsWith("STALE") ? 180 : 10;
       return HttpResponse.json({
         ...observation,

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { NwsError } from "@/lib/nws/client";
 import type { Observation, Station } from "@/lib/nws/observations";
 import { feelsLike, isUsable, pickObservation } from "./current";
 
@@ -98,7 +99,51 @@ describe("pickObservation", () => {
     expect(latest).not.toHaveBeenCalled();
   });
 
-  it("lets an upstream failure through", async () => {
+  it("moves to the next station past one that answers with an HTTP error", async () => {
+    const fresh = observation(15);
+    const latest = vi.fn(async (id: string) => {
+      if (id === "KAAA") throw new NwsError("NWS 500", { status: 500 });
+      if (id === "KBBB") throw new NwsError("NWS 403", { status: 403 });
+      return fresh;
+    });
+    expect(await pickObservation(stations, latest, () => NOW)).toEqual({
+      station: stations[2],
+      observation: fresh,
+    });
+    expect(latest).toHaveBeenCalledTimes(3);
+  });
+
+  it("is null when every station answers with an HTTP error", async () => {
+    const latest = vi.fn().mockRejectedValue(new NwsError("NWS 503", { status: 503 }));
+    expect(await pickObservation(stations, latest, () => NOW)).toBeNull();
+    expect(latest).toHaveBeenCalledTimes(3);
+  });
+
+  it("recognizes an HTTP error that crossed a cache boundary by its digest", async () => {
+    // What Next hands the caller of a `'use cache'` function that threw.
+    const transported = Object.assign(new Error("An error occurred"), {
+      digest: new NwsError("NWS 500", { status: 500 }).digest,
+    });
+    const fresh = observation(15);
+    const latest = vi.fn(async (id: string) => {
+      if (id === "KAAA") throw transported;
+      return fresh;
+    });
+    expect(await pickObservation(stations, latest, () => NOW)).toEqual({
+      station: stations[1],
+      observation: fresh,
+    });
+  });
+
+  it("lets a timeout or network failure through, asking no other station", async () => {
+    const latest = vi.fn().mockRejectedValue(new NwsError("NWS timed out"));
+    await expect(pickObservation(stations, latest, () => NOW)).rejects.toThrow(
+      "NWS timed out",
+    );
+    expect(latest).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets any other failure through", async () => {
     const latest = vi.fn().mockRejectedValue(new Error("upstream"));
     await expect(pickObservation(stations, latest, () => NOW)).rejects.toThrow(
       "upstream",

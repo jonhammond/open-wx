@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./test";
 import {
   ALERTS_LAT,
   HONOLULU_LAT,
@@ -6,6 +6,7 @@ import {
   HOURLY_SLOW_LAT,
   MARINE_LAT,
   STALE_STATIONS_LAT,
+  STATION_DOWN_LAT,
 } from "./mocks/handlers";
 
 // The mocked forecasts are the ones recorded for Buffalo on 2026-11-29, so
@@ -196,6 +197,15 @@ test("with no recent observation nearby, the panel shows the forecast and says s
     "No nearby station has reported in the last 90 minutes.",
   );
   await expect(now(page)).not.toContainText("Observed at");
+});
+
+test("a station that answers with an error is passed over for the next one", async ({
+  page,
+}) => {
+  await page.goto(`/?q=${STATION_DOWN_LAT},-100`);
+
+  await expect(now(page)).toContainText("48°F");
+  await expect(now(page)).toContainText("Observed at Working Station (KOK2)");
 });
 
 test("a marine point has alerts but no forecast panels", async ({ page }) => {

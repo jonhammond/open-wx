@@ -1,3 +1,4 @@
+import { httpStatusOf } from "@/lib/nws/client";
 import type { Observation, Station } from "@/lib/nws/observations";
 import { fahrenheit } from "@/lib/units";
 
@@ -21,7 +22,10 @@ export function isUsable(
 /**
  * The first usable reading among the nearest stations, asked one at a time so
  * the usual case costs one upstream call. Null when none of the first 3 has
- * one. An upstream failure is not caught here.
+ * one. A station whose request ends in an HTTP error (after the client's
+ * retry) is passed over like a stale one, since NWS fails per station. A
+ * timeout or network failure carries no status and is not caught here.
+ * `latest` is a cached function, so the error is read with `httpStatusOf`.
  */
 export async function pickObservation(
   stations: Station[],
@@ -29,7 +33,13 @@ export async function pickObservation(
   now: () => number,
 ): Promise<{ station: Station; observation: Observation } | null> {
   for (const station of stations.slice(0, MAX_STATIONS)) {
-    const observation = await latest(station.id);
+    let observation: Observation | null;
+    try {
+      observation = await latest(station.id);
+    } catch (error) {
+      if (httpStatusOf(error) !== undefined) continue;
+      throw error;
+    }
     if (isUsable(observation, now())) return { station, observation };
   }
   return null;
